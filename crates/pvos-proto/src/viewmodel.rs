@@ -297,6 +297,14 @@ pub enum Component {
         label: String,
         url: String,
     },
+    /// PVOS D358 — a line of text to run elsewhere (a command), shown as
+    /// code with a Copy button that puts it on the clipboard. It emits no
+    /// event: copying happens in the viewer's browser.
+    CopyText {
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        label: String,
+        text: String,
+    },
     /// Boxes the viewer can drag and resize (D248 — the monitoring map).
     /// Positions are pixels in the picture. Releasing a box fires `action`
     /// with `{id, x, y, w, h}`. pvosd does not interpret this; only the

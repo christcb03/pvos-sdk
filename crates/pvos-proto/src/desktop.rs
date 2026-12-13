@@ -119,6 +119,28 @@ pub enum DesktopToServer {
     /// D336 part 3: a passkey page's signatures for `JobCertRequest`, built
     /// by the page from the request's fields at the time `at` it chose.
     JobCert { at: u64, sigs: Vec<String> },
+    /// PVOS D377: this session's person's own device grants, and the apps
+    /// they may add one for — answered with `Devices`.
+    DeviceList { token: String },
+    /// PVOS D377: a passkey member adds a device for themself (their page
+    /// has just unlocked their keys with a tap). pvosd answers
+    /// `DeviceGrantRequest`; a refusal is `Error { code: "device" }`.
+    DeviceAdd {
+        token: String,
+        app: String,
+        #[serde(default)]
+        label: String,
+        /// The device's public key: 33-byte compressed secp256k1, hex.
+        pubkey: String,
+        ttl_ms: u64,
+    },
+    /// PVOS D377: the page's signature (hex, compact) by the person's
+    /// identity key over `device_grant_digest` of `DeviceGrantRequest`'s
+    /// fields, which the page built itself.
+    DeviceGrantSig { id: String, sig: String },
+    /// PVOS D377: end one of this person's own device grants — answered
+    /// with `Devices`.
+    DeviceRevoke { token: String, grant_id: String },
 }
 
 /// What came back from the companion's `/relay` (M3.1).
@@ -233,8 +255,13 @@ pub enum ShareOp {
     List,
     /// Children of `path` (empty is the top of the forest).
     Browse { path: String },
-    /// A folder link's current files, so the owner can add more.
-    Open { id: String },
+    /// A folder link's current files, so the owner can add more. D357:
+    /// `folder` is a folder inside the link to show instead of its top.
+    Open {
+        id: String,
+        #[serde(default)]
+        folder: String,
+    },
     Create {
         name: String,
         /// A file or folder already in the forest.
@@ -244,8 +271,30 @@ pub enum ShareOp {
         days: String,
         #[serde(default)]
         password: String,
+        /// A folder link: people with it can add files (D355). Turning it
+        /// on is approved on the companion.
+        #[serde(default)]
+        uploads: bool,
     },
     Stop { id: String },
+    /// Let people with a folder link add files, or stop them (D355). On is
+    /// approved on the companion; off is at once.
+    Uploads { id: String, on: bool },
+    /// D357: move a file or folder inside a folder link to `Deleted` at the
+    /// top of the forest.
+    Remove { id: String, node: String },
+    /// D361: what `Deleted` holds, for the window's first page.
+    Deleted,
+    /// D361: empty `Deleted` for good. Approved on the companion.
+    EmptyDeleted,
+}
+
+/// D361: what `Deleted` at the top of the forest holds: one item per delete.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeletedSummary {
+    pub items: u64,
+    pub files: u64,
+    pub bytes: u64,
 }
 
 /// What the Share window draws. `entries` are the folder being browsed, or
@@ -259,6 +308,13 @@ pub struct ShareDesktopState {
     #[serde(default)]
     pub here: String,
     pub entries: Vec<ShareBrowseEntry>,
+    /// D357: inside an opened folder link, the folder one level up (`""`
+    /// is the link's own folder); absent at the link's top.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub up: Option<String>,
+    /// D361: what `Deleted` holds, sent in answer to `deleted`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub deleted: Option<DeletedSummary>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub opened: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -325,6 +381,10 @@ pub enum SettingsOp {
     DnsClear,
     /// The Look-up box: answered in `SettingsState.dns_answer`.
     DnsLookup { name: String },
+    // ---- PVOS D345: this server's settings (owner-only) --------------------
+    /// Save them (the `/system/server-settings` record's JSON, as
+    /// `pvos settings set` writes it). The companion confirms first.
+    ServerSettingsSet { settings: serde_json::Value },
     // ---- PVOS D264: notification settings (manage_apps) --------------------
     /// Save the routing: `{destinations, routes}`; pvosd stamps the version.
     NotifyRoutingSet { routing: serde_json::Value },
@@ -450,6 +510,11 @@ pub struct SettingsState {
     pub can_dns: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dns: Option<DnsView>,
+    /// PVOS D345: this server's settings (owner-only).
+    #[serde(default)]
+    pub can_server: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server: Option<ServerSettingsView>,
     /// Set only in the reply to `DnsLookup`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub dns_answer: Option<serde_json::Value>,
@@ -485,6 +550,17 @@ pub struct DnsView {
     pub config: Option<serde_json::Value>,
     #[serde(default)]
     pub host_resolvers: Vec<String>,
+    #[serde(default)]
+    pub notice: String,
+}
+
+/// PVOS D345: this server's settings as stored in the root forest (`None`:
+/// nothing stored yet; pvosd adopts its flags at its next start), and when
+/// each takes effect.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct ServerSettingsView {
+    #[serde(default)]
+    pub settings: Option<serde_json::Value>,
     #[serde(default)]
     pub notice: String,
 }
@@ -796,6 +872,34 @@ pub enum ServerToDesktop {
         node_id: String,
         job_pubkey: String,
     },
+    /// PVOS D377: this person's own live device grants, the apps they may
+    /// add a device for (empty: none, or not by this page), and, when they
+    /// cannot add one here, why.
+    Devices {
+        devices: Vec<crate::DeviceGrantInfo>,
+        apps: Vec<DeviceAppInfo>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+    },
+    /// PVOS D377: sign this device grant. The page checks it is the one it
+    /// asked for and builds `device_grant_digest` from these fields itself.
+    DeviceGrantRequest {
+        id: String,
+        label: String,
+        app: String,
+        person: String,
+        pubkey: String,
+        operations: Vec<String>,
+        expires_ms: u64,
+    },
+    /// PVOS D377: the grant is stored. `fingerprint` is the device key's, to
+    /// compare with the one the device shows.
+    DeviceAdded {
+        grant_id: String,
+        fingerprint: String,
+        operations: Vec<String>,
+        expires_ms: u64,
+    },
     /// D212: the session ended on the server (its grant or its 7-day window
     /// ran out) — the page goes to the sign-in screen and says `reason`.
     SessionEnded { reason: String },
@@ -959,6 +1063,14 @@ pub struct PersonalGenesis {
     /// A u64, in decimal: JavaScript numbers cannot carry every u64.
     pub root_nonce: String,
     pub sigs: Vec<String>,
+}
+
+/// PVOS D377: an app a member may add a device for (it declares a
+/// `<…>.device` service and they may use it).
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceAppInfo {
+    pub app: String,
+    pub name: String,
 }
 
 /// D336 part 3: one app that keeps data for this person, and whether it may

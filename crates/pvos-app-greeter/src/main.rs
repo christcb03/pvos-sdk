@@ -110,7 +110,13 @@ fn main() {
     // Handler before publish, so no call finds us handler-less.
     let handler_conn = conn.clone();
     let handler_record = record_greet.clone();
+    let handler_greeted = greeted.clone();
     conn.on_call(move |_service, method, args| match method {
+        // PVOS D363: every app's API has `status`. The greeter's is the
+        // convention's test: a state word and a count.
+        "status" => CallOutcome::Ok {
+            value: json!({ "state": "ok", "greeted": handler_greeted.lock().unwrap().len() }),
+        },
         "greet" => {
             let name = args
                 .get("name")
@@ -155,11 +161,11 @@ fn main() {
         name: "greeter".into(),
         version: "1.0.0".into(),
         interface: None,
-        methods: vec!["greet".into(), "greet_slowly".into()],
-        api: vec![pvos_proto::manifest::ApiMethod {
-            name: "greet".into(),
-            companion: false,
-        }],
+        methods: vec!["greet".into(), "greet_slowly".into(), "status".into()],
+        api: vec![
+            pvos_proto::manifest::ApiMethod { name: "greet".into(), companion: false },
+            pvos_proto::manifest::ApiMethod { name: "status".into(), companion: false },
+        ],
     })
     .expect("publish");
 

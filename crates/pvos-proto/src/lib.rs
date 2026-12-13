@@ -30,12 +30,12 @@ pub use companion::{
     JobGrantFields, PairingInfo, RelayPayload, SessionCertFields, AGENT_API_VERSION, RELAY_DOMAIN,
 };
 pub use control::{
-    auth_digest, AdminAppInfo, AdminGrantInfo, ApiMethodInfo, ApiTokenInfo, CapChange, ClientMsg,
-    Context, InviteInfo,
-    MemberInfo, ServerMsg, SessionInfo, UiFile, UiPhase, ADMIN_APP_ID, API_VERSION,
-    MAX_UI_BUNDLE_BYTES, OP_INSTALL_APP,
+    auth_digest, AdminAppInfo, AdminGrantInfo, ApiMethodInfo, ApiTokenInfo, CapChange, Caller, ClientMsg,
+    Context, DeviceGrantInfo, InviteInfo,
+    MemberInfo, ReleaseInfo, ServerMsg, SessionInfo, UiFile, UiPhase, ADMIN_APP_ID, API_VERSION,
+    MAX_UI_BUNDLE_BYTES, OP_INSTALL_APP, OP_RELEASE, OP_SERVER_SETTINGS,
 };
-pub use desktop::{BridgeOp, DesktopAction, DesktopToServer, JobGrantInfo, RelayOutcome, ServerToDesktop};
+pub use desktop::{BridgeOp, DesktopAction, DesktopToServer, DeviceAppInfo, JobGrantInfo, RelayOutcome, ServerToDesktop};
 pub use grant::{Depth, Grant, GrantId, GrantRecord, Issuer, Subject};
 pub use manifest::{
     ApiMethod, AppManifest, CapRequest, Integrity, Residency, Runtime, ScopeHint, ServiceDecl,

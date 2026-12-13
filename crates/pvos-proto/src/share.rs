@@ -32,8 +32,8 @@ pub struct SharedNode {
     pub size: u64,
 }
 
-/// `create`'s argument. `files` and `folder` are exclusive. Uploads are a
-/// later phase and have no field here yet.
+/// `create`'s argument. `files` and `folder` are exclusive. `uploads` lets
+/// people with a folder link add files to it (D355); a file link refuses it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct CreateShare {
     pub name: String,
@@ -52,6 +52,10 @@ pub struct CreateShare {
     pub password: Option<String>,
     #[serde(default)]
     pub e2e: bool,
+    /// People with the link can add files to the folder (D355). Off unless
+    /// asked for; turning it on is approved on the companion.
+    #[serde(default)]
+    pub uploads: bool,
 }
 
 /// Returned at creation. The same URL stays on the log row.
@@ -80,6 +84,9 @@ pub struct ShareSummary {
     pub e2e: bool,
     /// A password was set. The password itself is not kept.
     pub password: bool,
+    /// People with the link can add files to the folder (D355).
+    #[serde(default)]
+    pub uploads: bool,
     pub created_by: String,
     pub created_at: u64,
     pub downloads: u64,

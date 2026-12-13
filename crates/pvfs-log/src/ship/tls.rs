@@ -28,7 +28,13 @@ struct PinnedSha256 {
     pin: [u8; 32],
 }
 
-fn provider() -> rustls::crypto::CryptoProvider {
+/// The ring crypto provider (D378). rustls 0.23.48 deprecates
+/// `ring::default_provider` ("no support for post-quantum algorithms") in
+/// favour of aws-lc-rs. PVFS keeps ring on purpose; see pvfs-client-core's
+/// `tls_provider` for why (this crate cannot depend on that one). The move
+/// is its own BACKLOG item.
+#[allow(deprecated)]
+pub(super) fn provider() -> rustls::crypto::CryptoProvider {
     rustls::crypto::ring::default_provider()
 }
 

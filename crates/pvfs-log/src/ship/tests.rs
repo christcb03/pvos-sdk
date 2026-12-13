@@ -254,7 +254,7 @@ fn tls_server() -> (TcpListener, Arc<rustls::ServerConfig>, String) {
         sha2::Sha256::digest(&der).iter().map(|b| format!("{b:02x}")).collect()
     };
     let key = rustls::pki_types::PrivateKeyDer::Pkcs8(ck.key_pair.serialize_der().into());
-    let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    let cfg = rustls::ServerConfig::builder_with_provider(Arc::new(super::tls::provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()

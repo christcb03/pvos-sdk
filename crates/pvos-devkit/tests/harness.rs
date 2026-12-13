@@ -65,6 +65,35 @@ fn an_app_runs_under_the_real_pvos() {
     });
 }
 
+/// PVOS D374: a sidecar goes beside the binary and is pinned at install, so
+/// the app starts; one the manifest names with no file refuses the install.
+#[test]
+fn a_sidecar_is_installed_beside_the_app() {
+    let pvos = Instance::start().unwrap();
+    let id = "com.example.greeter";
+    let (greeter, dir) = greeter();
+    let manifest = dir.path().join("manifest.json");
+    let mut m: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+    m["runtime"]["sidecars"] = json!(["helper"]);
+    std::fs::write(&manifest, m.to_string()).unwrap();
+    let helper = dir.path().join("helper");
+
+    // Named but not given: the install says which.
+    let e = pvos.install(&greeter).unwrap_err().to_string();
+    assert!(e.contains("sidecar 'helper'"), "{e}");
+
+    std::fs::write(&helper, b"a helper").unwrap();
+    pvos.install(&greeter.with_sidecar(&helper)).unwrap();
+    assert_eq!(std::fs::read(pvos.app_dir(id).join("helper")).unwrap(), b"a helper");
+    // pvosd refuses to start an app whose sidecar is not pinned, so an answer
+    // means it was.
+    pvos.start_app(id).unwrap();
+    let owner = pvos.owner().unwrap();
+    wait_for("the greeter to answer", || {
+        owner.call(&ProviderId(id.into()), "greeter", "greet", json!({ "name": "kit" })).is_ok()
+    });
+}
+
 #[test]
 fn nothing_is_granted_that_was_not_asked_for() {
     // The real broker is in the path: an app with no grant is refused.

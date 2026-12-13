@@ -27,7 +27,7 @@ The text below is the design as written (2026-06-21, with later "Shipped" notes)
 - **`pvos.notify`** gained `routing()` and `routing_applied(version)` (D264): the owner's notification routing from Settings → Notifications (Telegram chats, members' inboxes and email, D270), and the app's report that it applied that version (`notify_outcome`). The Monitoring app is the one caller.
 - **Events** are per `(provider, topic)` since D254: an app emits only on its own topics, and hearing another provider needs a `Service` capability on it (doc 06).
 - **`pvos.store`** (D336): what an app keeps for ONE person, in that person's own forest, sealed to their data key, so the box's owner cannot read it. `get {actor}` → `{data: base64 | null}`, `put {actor, data}`. Every call names the live session (`actor`) it is for; an app reaches only its own blob; `locked` until the session holds the person's data key (`store_outcome`, `pvos_core::person_store`). D336 part 3: `jobs {}` → `{actors: [..]}`, one **job actor** per person who allowed the app to work while they are away (Settings → Background work); `get`/`put` with a job actor need no session — pvosd uses that person's job grant, which opens that app's store only (`job_grants.rs`).
-- **`pvos.share`** phase 1 is built (§3.7, D280). Uploads with end-to-end encryption, request links, and production use are later.
+- **`pvos.share`** phase 1 is built (§3.7, D280). Since D355 a folder link can let the people who have it add files, and folders upload whole. End-to-end encrypted uploads and request links are later.
 
 ---
 
@@ -211,17 +211,131 @@ the docker bridge and Traefik serves
 unknown token, a stopped or expired link, and a wrong password all get the
 same page. A file from the device the owner is signed in on is stored in
 the forest first (an `Uploads` folder, unless they are adding to a folder
-link). Those bytes are ordinary forest files. End-to-end encryption,
-request links, and production use are later.
+link). Those bytes are ordinary forest files. End-to-end encryption and
+request links are later.
 [D280](milestones/D280-share-links.md).
 
+**People with a folder link can add files (D355).** It is off unless the
+owner turns it on, at creation or later with `uploads`, and turning it on is
+approved on the companion (off is not). The link's page then has **Add
+files**, **Add a folder** and a drop area; each file is `POST
+/s/<token>/upload`. A friend can only add: a folder upload makes or reuses
+its folders under the shared folder, and a taken name gets a number. The
+link key still only reads in pvfsd, which takes writes from authorized
+devices only. So pvos-share writes the bytes to pvosd's spool and signs the
+claim (link, spool file, BLAKE3, size, folder path, name) with the link key;
+pvosd checks the link is active, a folder, and taking files, checks the
+signature, walks the path from the record's own folder, and stores the file
+with its own signer. Limits: 64 GB a file, 2 uploads at a time per link,
+10 GiB left free on the forest's disk. The owner's bell says "Files were
+added to '<link>'", once per link with a count.
+[D355](milestones/D355-friends-add-files.md).
+
+**Checked first, sent in pieces, cancellable (D356).** The page posts a
+batch's names, folders and sizes to `POST /s/<token>/check` before sending a
+byte. The whole batch is refused when a file is over the cap, a name or
+folder cannot be stored, or the batch does not fit next to what unfinished
+uploads still need ("This needs 12.4 GB; there is room for 3.1 GB"). Then
+each file starts with `POST /s/<token>/up` (an id, a 16 MiB piece size) and
+goes in pieces: `PUT /s/<token>/up/<id>` with `X-PVOS-Offset`, which must be
+where the file ends (else 409 with the offset); `GET` says how much arrived;
+`DELETE` cancels. The piece that completes the file has it stored as above.
+A piece that fails is retried from the server's offset; after a reload the
+page remembers its unfinished uploads, and the same files picked again
+continue. The server keeps an unfinished upload 48 hours after its last
+piece. Stopping a link, or turning adding off, removes its unfinished
+uploads at once, and a piece arriving stops within 8 MiB. The pieces wait in
+the forest's spool (`pvos_core::upload_spool`), so a restart keeps them.
+[D356](milestones/D356-uploads-checked-and-resumed.md).
+
+**The owner deletes inside a shared folder (D357).** `remove({id, node |
+path})` moves a file or folder inside a folder link into its own folder
+under `Deleted` at the top of the forest (`2026-11-23 15.58.12 pics`), with
+its bytes; the link stops showing it, and Files can move it back. pvosd
+walks up from the item to the link's folder: the folder itself, anything
+outside the link, and `/system` are refused, and so is a file link. No
+companion: like Stop, it only takes something away from the link.
+[D357](milestones/D357-delete-in-a-share.md).
+
+**Emptying `Deleted` (D361).** `deleted()` lists what `Deleted` holds (one
+entry per delete, with its files and bytes); `empty_deleted()`, approved on
+the companion ("This cannot be undone"), erases it. pvosd goes top-down:
+each item is unlinked and purged (PVFS removes the node, its locations and
+its links), and a purged file's bytes in the forest's managed store are
+removed. A node also linked in another folder stays there with its bytes
+(PVFS will not purge it); a file whose bytes are on a disk outside the
+forest loses its node and the disk file is left alone. The answer says how
+many items went, the bytes freed, and what stayed.
+[D361](milestones/D361-empty-deleted.md).
+
 ```
-create({files | folder, kind: download, expires, password?}) → {id, url}
-list() · revoke(id) · extend(id, until) · browse(path)
+create({files | folder, kind: download, expires, password?, uploads?}) → {id, url}
+list() · revoke(id) · extend(id, until) · uploads(id, on) · remove(id, node | path) · browse(path)
+deleted() · empty_deleted()
 ```
 
 `POST /share-upload` stores a file from the signed-in desktop. It is not a
-`CallService` method: a websocket frame cannot carry the bytes.
+`CallService` method: a websocket frame cannot carry the bytes. Since D355 it
+takes `X-PVOS-Path`, a folder path under the parent that is made or reused.
+Since D356 the desktop uses `/share-upload/check`, `/share-upload/start` and
+`/share-upload/<id>` (`GET`, `PUT`, `DELETE`), the same checked, resumable
+flow as the page; the one-request form stays for scripts.
+
+## 3.8 `pvos.files` — the system forest's tree for Files (D358)
+
+The system forest is a node tree (`system`, `apps`, `grants`, `services`,
+`members`, `Uploads`, `Deleted`), not a catalogue view, so an app's own PVFS
+key cannot browse it, and should not: that would be standing read on the
+whole forest. `pvos.files` reads and changes the tree **as the person who
+clicked**. Every call carries `actor`:
+
+- someone holding `manage_apps` reaches the whole forest, through pvosd's
+  connection. PVOS's own folders at the top are listed and never changed,
+  except their own home under `members`;
+- anyone else reaches only their home, `members/<name>`, through **their own
+  session's** pvfsd connection, so pvfsd keeps them inside it;
+- an actor that names no live session is refused (`bad_actor`), and the
+  owner's `pvos` command (which has no person behind it) is refused too.
+
+```
+where() → {admin, label}            ("PVOS forest" | "My folder")
+ls(path) → {entries: [{name, kind: dir|file|record, size}], read_only}
+stat(path) → {kind, size?, hash?} | {missing: true}
+read(path, offset, len ≤ 1 MiB) → {data (base64), size, hash}
+mkdir(path, name) · move(from, to, overwrite?) · rename(path, name, overwrite?)
+trash(path) → {erased, nodes?, freed?, kept?}    (D371: erased for good inside a member's own Deleted)
+empty_deleted() → {emptied, nodes, freed, kept}      (D364; an admin's, approved on the companion)
+put(path, name, upload?, offset, data, done, hash?, total?, overwrite?) → {upload, received} | {stored, size, node}
+```
+
+Paths are names under the person's place, `/`-separated; `.` and `..` are
+refused. A `put` is chunked (1 MiB): the first chunk checks the folder and the
+name and answers an upload id; the last (`done`) is checked against `hash`
+and stored as one file in the forest's managed store, as Share uploads are.
+`trash` moves an item into `Deleted` (the forest's, or for a member the one in
+their home), in a folder named for when and where it came from. A member
+deleting inside their own `Deleted` erases it for good (D371): their own
+session's connection reads the item's whole subtree (an item holding a PVOS
+record is refused `read_only`) and unlinks it, so pvfsd checks their key;
+then pvosd's key purges exactly the nodes that reading found, top-down as
+D361's empty, and removes each purged file's bytes from the managed store. A
+member's key cannot do that last step: an unlinked node falls under the
+forest root's grants (PVFS D90), which only the owner's key holds. A node
+also linked somewhere else stays, with its bytes. The answer carries
+`nodes` (purged), `freed` (bytes) and `kept` (kinds of item that stayed,
+never names); it logs `pvos.files_service.erased`. Nobody erases in another
+member's `Deleted`: an admin sees other homes read-only, and a member's place
+is their own home. The forest's `Deleted` is
+emptied by `empty_deleted` (D364): only for an admin (anyone else is refused
+`forbidden`), and it is D361's empty, so the owner approves it on the
+companion and the answer comes when they do (as `pvos.share`'s does); with
+nothing in `Deleted` it answers `emptied: 0` at once. Records (anything not a file or a
+folder) are never read, renamed, moved or deleted here. PVFS has no wire call
+that names a link, so `rename` makes the item again under the new name (a
+file's bytes move in the store, a folder's children move across) and unlinks
+the old one.
+
+Granted to Files by `pvos.yml`; nothing else holds it.
 
 ## 4. Why they're services, not a hidden API
 

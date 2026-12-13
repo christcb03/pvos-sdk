@@ -92,6 +92,17 @@ Notes:
 > optional until publisher keys land — today the owner-signed forest write is
 > the guarantee. See [milestones/M3.7-forest-resident-apps.md](milestones/M3.7-forest-resident-apps.md).
 > Native `entrypoint` backends keep a host path until the wasm tier (D13).
+>
+> **Shipped (D335, D374):** the install also keeps the entrypoint's bytes in
+> the forest and pins their hash as `integrity.binary`; pvosd runs that build
+> from its program cache, checked, never the file on disk. An app that starts
+> helper programs of its own names them in **`runtime.sidecars`** (file names
+> beside the entrypoint, at most 8): the install pins each as
+> `integrity.sidecars` (`{name: blake3}`, under `/apps/<id>/sidecars/<name>/`),
+> and pvosd puts the pinned copies beside the program it runs, so the app
+> finds them in its own program's folder (`std::env::current_exe()`). A
+> sidecar named with no pin does not start; a missing file refuses the
+> install. See [milestones/D374-sidecars.md](milestones/D374-sidecars.md).
 
 ### 1.1 Version requirements (`requires`) — D63
 

@@ -189,6 +189,59 @@ pub static OPERATIONS: &[Operation] = &[
         secret: SecretPolicy::None,
         shape: Shape::Sync,
     },
+    // PVOS D363 — the desktop's Share window, for automation. Creating a
+    // link and emptying Deleted wait on the companion and are not here.
+    Operation {
+        id: "share.status",
+        summary: "live links, their downloads, and what waits in Deleted",
+        authority: Authority::Owner,
+        companion: false,
+        secret: SecretPolicy::None,
+        shape: Shape::Sync,
+    },
+    Operation {
+        id: "share.links",
+        summary: "every share link (never its URL), live ones first; limit",
+        authority: Authority::Owner,
+        companion: false,
+        secret: SecretPolicy::None,
+        shape: Shape::Sync,
+    },
+    Operation {
+        id: "share.stop",
+        summary: "stop one share link (id)",
+        authority: Authority::Owner,
+        companion: false,
+        secret: SecretPolicy::None,
+        shape: Shape::Sync,
+    },
+    Operation {
+        id: "share.deleted",
+        summary: "what is in Deleted, item by item",
+        authority: Authority::Owner,
+        companion: false,
+        secret: SecretPolicy::None,
+        shape: Shape::Sync,
+    },
+    // PVOS D339 part 2 — this server's own settings, kept in the root forest.
+    Operation {
+        id: "settings.server.show",
+        summary: "this server's settings: listeners, origins, trusted proxies, backup days, probe",
+        authority: Authority::Owner,
+        companion: false,
+        secret: SecretPolicy::None,
+        shape: Shape::Sync,
+    },
+    Operation {
+        id: "settings.server.set",
+        summary: "save this server's settings (pvosd uses them from its next start)",
+        authority: Authority::Owner,
+        // Who may speak for a client, and where the desktop listens: the
+        // companion confirms it, so a token or a stolen session cannot.
+        companion: true,
+        secret: SecretPolicy::None,
+        shape: Shape::Sync,
+    },
 ];
 
 /// Whether a scoped token may be given `op`. A token cannot wait on the
@@ -204,6 +257,37 @@ pub fn token_may_name(op: &Operation) -> Result<(), &'static str> {
         return Err("a token cannot mint a grant");
     }
     Ok(())
+}
+
+/// PVOS D363: the operations the REST door (`POST /api/<id>`) and `pvos
+/// call` handle. The others are reached through their own commands.
+pub fn on_rest_door(id: &str) -> bool {
+    get(id).is_some()
+        && (matches!(
+            id,
+            "notify.routing.show"
+                | "notify.routing.set"
+                | "settings.server.show"
+                | "apps.methods"
+                | "tokens.list"
+                | "tokens.revoke"
+                | "share.status"
+                | "share.links"
+                | "share.stop"
+                | "share.deleted"
+        ) || id.starts_with("mounts.")
+            || id.starts_with("forests.")
+            || id.starts_with("instances.")
+            || id.starts_with("replica."))
+}
+
+/// PVOS D363: the catalog operations `pvos call` lists and calls beside app
+/// methods: the Share window's, and the reads. A change on this machine
+/// (a bind, a routing save, a revoke) keeps its own command, which asks
+/// first.
+pub fn on_call_door(id: &str) -> bool {
+    on_rest_door(id)
+        && (id.starts_with("share.") || id.ends_with(".show") || id.ends_with(".list") || id == "apps.methods")
 }
 
 /// The entry for `id`, if a handler exists.
@@ -272,6 +356,22 @@ mod tests {
         assert!(get("mounts.apply").is_none());
     }
 
+    /// PVOS D363: what the REST door and `pvos call` handle.
+    #[test]
+    fn the_doors_name_what_they_handle() {
+        for id in ["share.status", "share.links", "share.stop", "share.deleted", "mounts.show", "mounts.bind"] {
+            assert!(on_rest_door(id), "{id}");
+        }
+        assert!(!on_rest_door("tokens.create"));
+        assert!(!on_rest_door("settings.server.set"));
+        assert!(!on_rest_door("share.nothing"));
+        assert!(on_call_door("share.stop") && on_call_door("mounts.show") && on_call_door("tokens.list"));
+        assert!(!on_call_door("mounts.bind") && !on_call_door("tokens.revoke") && !on_call_door("notify.routing.set"));
+        for op in OPERATIONS.iter().filter(|op| op.id.starts_with("share.")) {
+            assert!(!op.companion && token_may_name(op).is_ok(), "{}", op.id);
+        }
+    }
+
     #[test]
     fn the_document_names_every_operation() {
         let doc = openapi();
@@ -289,5 +389,9 @@ mod tests {
         assert!(token_may_name(get("mounts.show").unwrap()).is_ok());
         assert!(token_may_name(get("tokens.create").unwrap()).is_err());
         assert!(token_may_name(get("tokens.revoke").unwrap()).is_err());
+        // PVOS D339: showing the server's settings is a plain owner read;
+        // changing them waits on the companion, so no token can.
+        assert!(!get("settings.server.show").unwrap().companion);
+        assert!(token_may_name(get("settings.server.set").unwrap()).is_err());
     }
 }

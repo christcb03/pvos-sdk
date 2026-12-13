@@ -111,6 +111,12 @@ pub struct Runtime {
     /// `"native"` now; `"wasm"` is the future untrusted-app sandbox tier (D13).
     pub kind: String,
     pub entrypoint: String,
+    /// PVOS D374 — helper programs the app starts itself: file names in its
+    /// folder, beside the entrypoint. The install pins each as it pins the
+    /// program (`integrity.sidecars`), and pvosd puts the pinned bytes beside
+    /// the program it runs, so the app finds them next to its own program.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sidecars: Vec<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -131,6 +137,11 @@ pub struct Integrity {
     /// the caller.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub binary: Option<String>,
+    /// PVOS D374 — each sidecar's BLAKE3 hash (`runtime.sidecars`), kept in
+    /// the forest at `/apps/<id>/sidecars/<name>/<seq>-<hash>`. Set by the
+    /// install, never by the caller.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub sidecars: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -224,6 +235,37 @@ pub fn check_member_actions(actions: &[MemberAction]) -> Result<(), String> {
         }
         if a.description.trim().is_empty() || a.description.chars().count() > 120 {
             return Err(format!("member action '{}': a description is one line of 1–120 characters", a.name));
+        }
+    }
+    Ok(())
+}
+
+/// PVOS D374 — the most sidecars an app may name.
+pub const MAX_SIDECARS: usize = 8;
+
+/// PVOS D374 — refuse a bad `runtime.sidecars` list, with the reason. A name
+/// is a plain file name beside the entrypoint: 1–64 of letters, digits, `.`,
+/// `_` and `-`, not starting with `.`, and not the entrypoint's own name.
+pub fn check_sidecars(runtime: &Runtime) -> Result<(), String> {
+    if runtime.sidecars.len() > MAX_SIDECARS {
+        return Err(format!("at most {MAX_SIDECARS} sidecars"));
+    }
+    let program = runtime.entrypoint.rsplit('/').next().unwrap_or_default();
+    let mut seen = std::collections::HashSet::new();
+    for name in &runtime.sidecars {
+        let ok = (1..=64).contains(&name.len())
+            && !name.starts_with('.')
+            && name.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c));
+        if !ok {
+            return Err(format!(
+                "sidecar '{name}': a name is a file name beside the entrypoint, 1–64 of A-Z a-z 0-9 . _ -, not starting with '.'"
+            ));
+        }
+        if name == program {
+            return Err(format!("sidecar '{name}' is the entrypoint itself"));
+        }
+        if !seen.insert(name.as_str()) {
+            return Err(format!("sidecar '{name}' is named twice"));
         }
     }
     Ok(())

@@ -20,6 +20,7 @@ The text below is the design as written (2026-06-21, with later notes); this sec
   - desktop → iframe: `{pvos:"context", app_id, surface, region}` and `{pvos:"bridge_reply", req_id, ok, payload}`;
   - iframe → desktop: `{pvos:"call_desktop", req_id, op}`, with the ops `notify`, `request_capability`, `discover_services` and `open_app` (owner only). The reply carries the `req_id` the iframe sent (D238; before it, the desktop's own number);
   - the context has no theme or locale, and no `ServiceEvent` or `UiLifecycle` reaches an iframe.
+- **§2 a window whose app is not running** (D370, 2026-12-03): pvosd pushes `state` when an app attaches or exits, so the desktop knows `running` without asking. A view-model window that shows a view of an app that is not running gets a veil over its body: the last view stays visible, dimmed, and the veil takes the clicks (the title bar stays usable). It says "Starting <app>…" for 30 s after the page asked for the app (it opened or re-opened the window, its icon, or Start; pvosd wakes the app, D353), and otherwise "<app> isn't running" with a Start button that sends `launch`. Iframe windows are never veiled. The page never starts an app by itself.
 - **§4.2.** Two additions the vocabulary text lacks: `ViewModel.back` (D52: the action the browser's back button maps to) and `text_area.language` (D61: a code editor) (`crates/pvos-proto/src/viewmodel.rs:236-240`, `:337-345`). pvosd refuses a view model over 4 MiB (D209; `lib.rs:174-178`).
 
 ---
@@ -113,7 +114,8 @@ button, list, table, form, alert, spinner, log, tabs, toggle, select, text_area,
 file_picker, date_time, schedule_at, chart`. Since then: `image, card_grid`
 (D38 Media), `segmented, combo` (D42/D44), `diagram` (D248 — boxes
 the viewer drags and resizes; releasing one fires its action with
-`{id, x, y, w, h}`), and `file_pane` (D286 — one pane of the Files app):
+`{id, x, y, w, h}`), `file_pane` (D286 — one pane of the Files app), and
+`copy_text` (D358 — a command with a Copy button):
 
 - `segmented` — one row of mutually-exclusive buttons; clicking fires its
   `action` immediately and it never participates in a form submit.
@@ -135,6 +137,15 @@ the viewer drags and resizes; releasing one fires its action with
   `move` for a drop. Drag copies; shift-drag moves. When `confirm` is set
   the desktop asks once for that `confirm_id` and answers `replace` or
   `replace_no` (D287).
+- `copy_text` — a line to run somewhere else (a command), shown as code with
+  a **Copy** button that puts it on the viewer's clipboard. It sends no
+  event (D358). Files uses it for the one command that lets it read a forest.
+
+**Files fills its window (D358).** While Browse shows the two panes, the
+window body, the root column, the tabs and the Browse pane are one flex column
+ending in the panes (CSS `:has()` on `[data-id="files-browse"]`), so the
+panes take the window's height and only their lists scroll. The panes keep a
+260 px floor; a shorter window, and the Settings tab, scroll the window body.
 
 Two of those exist because **only the browser knows the owner's timezone** (D32),
 so anything calendar-shaped is rendered and computed there and reaches the app as

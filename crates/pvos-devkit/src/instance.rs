@@ -50,12 +50,14 @@ impl Member {
     }
 }
 
-/// An app to install: its binary and manifest, and its `ui/` if it has one.
+/// An app to install: its binary and manifest, its `ui/` if it has one, and the
+/// sidecars its manifest names (`runtime.sidecars`).
 #[derive(Clone, Debug)]
 pub struct App {
     binary: PathBuf,
     manifest: PathBuf,
     ui: Option<PathBuf>,
+    sidecars: Vec<PathBuf>,
 }
 
 /// The kit's real companion, for a person at a terminal: `pvos-dev run` uses it so
@@ -70,12 +72,21 @@ impl App {
     pub fn new(binary: impl AsRef<Path>, manifest: impl AsRef<Path>) -> App {
         let manifest = manifest.as_ref().to_path_buf();
         let ui = manifest.parent().map(|d| d.join("ui")).filter(|d| d.is_dir());
-        App { binary: binary.as_ref().to_path_buf(), manifest, ui }
+        App { binary: binary.as_ref().to_path_buf(), manifest, ui, sidecars: Vec::new() }
     }
 
     /// Use this `ui/` folder.
     pub fn with_ui(mut self, ui: impl AsRef<Path>) -> App {
         self.ui = Some(ui.as_ref().to_path_buf());
+        self
+    }
+
+    /// PVOS D374 — a program the app starts itself, put beside its binary under
+    /// its own file name, as the installer does. The manifest names it in
+    /// `runtime.sidecars`; the install pins it, and pvosd runs the app with the
+    /// pinned copy beside its program (`std::env::current_exe()`'s folder).
+    pub fn with_sidecar(mut self, program: impl AsRef<Path>) -> App {
+        self.sidecars.push(program.as_ref().to_path_buf());
         self
     }
 }
@@ -276,6 +287,10 @@ impl Instance {
         std::fs::create_dir_all(&folder)?;
         let binary = folder.join(&entrypoint);
         std::fs::copy(&app.binary, &binary).map_err(|e| format!("copy {}: {e}", app.binary.display()))?;
+        for sidecar in &app.sidecars {
+            let name = sidecar.file_name().ok_or_else(|| format!("{}: not a file", sidecar.display()))?;
+            std::fs::copy(sidecar, folder.join(name)).map_err(|e| format!("copy {}: {e}", sidecar.display()))?;
+        }
         manifest["runtime"]["entrypoint"] = binary.display().to_string().into();
         std::fs::write(folder.join("manifest.json"), manifest.to_string())?;
         let key = DeviceKeyCache {

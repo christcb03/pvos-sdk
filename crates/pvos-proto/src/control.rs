@@ -296,6 +296,10 @@ pub enum ClientMsg {
         socket: String,
         /// Web origins the desktop is served from.
         origins: Vec<String>,
+        /// PVOS D350: ask the companion even when the member is paired for
+        /// these origins already. An older pvosd ignores it and always asks.
+        #[serde(default)]
+        again: bool,
     },
 
     // ── D67 C2c: the owner's notification inbox ──────────────────────────
@@ -384,6 +388,24 @@ pub enum ClientMsg {
     AdminTokenList { req_id: u64 },
     /// PVOS D290: end a token. It fails its next call. → `Ack`.
     AdminTokenRevoke { req_id: u64, token_id: String },
+    /// PVOS D374: grant one device (its public key) the right to call one
+    /// app's methods as one person. Waits on the owner's companion.
+    /// `operations` may name `<service>.*`, expanded before signing.
+    /// `ttl_ms` 0 is "never expires". → `DeviceAdded`.
+    AdminDeviceAdd {
+        req_id: u64,
+        app: String,
+        person: String,
+        pubkey: String,
+        #[serde(default)]
+        label: String,
+        operations: Vec<String>,
+        ttl_ms: u64,
+    },
+    /// PVOS D374: the device grants that are not revoked. → `DeviceList`.
+    AdminDeviceList { req_id: u64 },
+    /// PVOS D374: end a device grant; its next call fails. → `Ack`.
+    AdminDeviceRevoke { req_id: u64, grant_id: String },
     /// PVOS D290: API methods apps have declared. → `AppMethods`.
     AdminAppMethods { req_id: u64 },
     /// PVOS D290: call one declared API method. A method that is only
@@ -397,6 +419,20 @@ pub enum ClientMsg {
         #[serde(default)]
         args: serde_json::Value,
     },
+    /// PVOS D339: import the release staged at `dir` on this box (absolute)
+    /// into the root forest. `current` does not move. → `Releases`.
+    AdminReleaseImport { req_id: u64, dir: String },
+    /// PVOS D339: start release `seq` from the next pvosd start on. →
+    /// `Releases`.
+    AdminReleaseUse { req_id: u64, seq: u64 },
+    /// PVOS D339: the kept releases and `current`. → `Releases`.
+    AdminReleaseList { req_id: u64 },
+    /// PVOS D339 part 2: this server's settings in the root forest. →
+    /// `ServerSettings`.
+    AdminServerSettingsShow { req_id: u64 },
+    /// PVOS D339 part 2: replace them (the whole record's JSON; a bad one
+    /// changes nothing). → `ServerSettings`.
+    AdminServerSettingsSet { req_id: u64, settings: serde_json::Value },
 }
 
 impl ClientMsg {
@@ -458,8 +494,16 @@ impl ClientMsg {
             ClientMsg::AdminTokenCreate { .. } => "admin_token_create",
             ClientMsg::AdminTokenList { .. } => "admin_token_list",
             ClientMsg::AdminTokenRevoke { .. } => "admin_token_revoke",
+            ClientMsg::AdminDeviceAdd { .. } => "admin_device_add",
+            ClientMsg::AdminDeviceList { .. } => "admin_device_list",
+            ClientMsg::AdminDeviceRevoke { .. } => "admin_device_revoke",
             ClientMsg::AdminAppMethods { .. } => "admin_app_methods",
             ClientMsg::AdminAppCall { .. } => "admin_app_call",
+            ClientMsg::AdminReleaseImport { .. } => "admin_release_import",
+            ClientMsg::AdminReleaseUse { .. } => "admin_release_use",
+            ClientMsg::AdminReleaseList { .. } => "admin_release_list",
+            ClientMsg::AdminServerSettingsShow { .. } => "admin_server_settings_show",
+            ClientMsg::AdminServerSettingsSet { .. } => "admin_server_settings_set",
         }
     }
 }
@@ -512,6 +556,10 @@ pub enum ServerMsg {
         service: String,
         method: String,
         args: Value,
+        /// PVOS D374: who is behind a call that came through the REST door
+        /// on a device grant. Absent for every other call.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        caller: Option<Caller>,
     },
     /// An event on a subscribed topic (ephemeral, at-most-once — D5).
     /// PVOS D254: `provider` is who sent it (always set by a pvosd from D254
@@ -633,6 +681,10 @@ pub enum ServerMsg {
         member: String,
         role: String,
         identity_pubkey_hex: String,
+        /// PVOS D350: the member was paired for these origins already, so the
+        /// companion was not asked and nothing was written.
+        #[serde(default)]
+        unchanged: bool,
     },
     /// What removing a member would touch (§3''' warning): the admin reads
     /// this BEFORE confirming. `invited_members` are accounts the member's
@@ -680,11 +732,56 @@ pub enum ServerMsg {
         req_id: u64,
         tokens: Vec<ApiTokenInfo>,
     },
+    /// PVOS D374: a device grant, just signed.
+    DeviceAdded {
+        req_id: u64,
+        grant_id: String,
+        fingerprint: String,
+        operations: Vec<String>,
+        expires_ms: u64,
+    },
+    /// PVOS D374: the device grants that are not revoked.
+    DeviceList {
+        req_id: u64,
+        devices: Vec<DeviceGrantInfo>,
+    },
     /// PVOS D290: declared API methods. No secrets.
     AppMethods {
         req_id: u64,
         methods: Vec<ApiMethodInfo>,
     },
+    /// PVOS D339: the kept releases, oldest first; `current` is the seq
+    /// pvos-boot starts (absent before the first `use`); `imported` is the
+    /// seq an import produced (absent otherwise).
+    /// PVOS D339 part 2: this server's settings (`None` before the first
+    /// pvosd start after D339 adopted them), and when they take effect.
+    ServerSettings {
+        req_id: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        settings: Option<serde_json::Value>,
+        notice: String,
+    },
+    Releases {
+        req_id: u64,
+        releases: Vec<ReleaseInfo>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        current: Option<u64>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        imported: Option<u64>,
+    },
+}
+
+/// PVOS D339: one release kept in the root forest, as `pvos release ls`
+/// shows it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReleaseInfo {
+    pub seq: u64,
+    pub version: String,
+    pub imported_ms: u64,
+    pub files: u64,
+    pub bytes: u64,
+    /// The manifest's identity (BLAKE3 of its file list).
+    pub identity: String,
 }
 
 /// One declared API method, as `pvos apps` lists it.
@@ -709,6 +806,36 @@ pub struct ApiTokenInfo {
     pub app: Option<String>,
     pub expires_ms: u64,
     pub created_by: String,
+}
+
+/// PVOS D374: a device grant as listed. The key shows as its fingerprint.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceGrantInfo {
+    pub id: String,
+    #[serde(default)]
+    pub label: String,
+    pub app: String,
+    pub person: String,
+    pub fingerprint: String,
+    pub operations: Vec<String>,
+    pub expires_ms: u64,
+    pub created_by: String,
+}
+
+/// PVOS D374: who is behind a call an app receives, when PVOS knows. Today
+/// only a device grant's call carries one.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Caller {
+    /// How the call came: `device`.
+    pub via: String,
+    /// The member the call is for.
+    pub person: String,
+    /// The device grant's ID.
+    pub device: String,
+    /// The person's job actor for this app (D336 part 3), when they allowed
+    /// it to work while they are away: pass it to `pvos.store`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub job_actor: Option<String>,
 }
 
 /// A membership as listed (D18 slice 5).
@@ -770,6 +897,11 @@ pub struct InviteInfo {
 /// D195: the `AdminState.daemon_ops` entry for [`ClientMsg::AdminInstallApp`]
 /// (its wire tag).
 pub const OP_INSTALL_APP: &str = "admin_install_app";
+/// PVOS D339: this pvosd answers `AdminReleaseImport`/`Use`/`List` (in
+/// `AdminState.daemon_ops`).
+pub const OP_RELEASE: &str = "admin_release";
+/// PVOS D339 part 2: this pvosd answers `AdminServerSettingsShow`/`Set`.
+pub const OP_SERVER_SETTINGS: &str = "admin_server_settings";
 
 /// D195: the most `ui/` bytes one [`ClientMsg::AdminInstallApp`] carries.
 /// Base64 inflates them by a third, so the frame stays under

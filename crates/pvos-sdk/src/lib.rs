@@ -134,6 +134,10 @@ type Result<T> = std::result::Result<T, SdkError>;
 /// Handler for incoming service calls (provider side). Runs on its own
 /// thread; the returned outcome is sent back as the `ServiceReply`.
 pub type CallHandler = Arc<dyn Fn(&str, &str, Value) -> CallOutcome + Send + Sync>;
+/// PVOS D374: a call handler that also receives who is behind the call
+/// (service, method, args, caller). `caller` is `Some` only for a call that
+/// came through the REST door on a device grant.
+pub type CallerHandler = Arc<dyn Fn(&str, &str, Value, Option<&pvos_proto::Caller>) -> CallOutcome + Send + Sync>;
 /// Handler for a subscribed topic's events.
 pub type EventHandler = Arc<dyn Fn(Value) + Send + Sync>;
 /// Handler for capability-change pushes.
@@ -175,7 +179,7 @@ struct Inner {
     /// PVOS D254: handlers by `(provider, topic)`; `None` is this app's own
     /// topics.
     events: Mutex<HashMap<(Option<String>, String), EventHandler>>,
-    on_call: Mutex<Option<CallHandler>>,
+    on_call: Mutex<Option<CallerHandler>>,
     on_cap: Mutex<Option<CapHandler>>,
     on_ui_event: Mutex<Option<UiEventHandler>>,
     on_lifecycle: Mutex<Option<LifecycleHandler>>,
@@ -572,7 +576,11 @@ fn reader_loop(mut stream: UnixStream, inner: Arc<Inner>) {
             | ServerMsg::MountsReport { req_id, .. }
             | ServerMsg::TokenCreated { req_id, .. }
             | ServerMsg::TokenList { req_id, .. }
+            | ServerMsg::DeviceAdded { req_id, .. }
+            | ServerMsg::DeviceList { req_id, .. }
             | ServerMsg::AppMethods { req_id, .. }
+            | ServerMsg::Releases { req_id, .. }
+            | ServerMsg::ServerSettings { req_id, .. }
             | ServerMsg::SessionList { req_id, .. }
             | ServerMsg::Revoked { req_id, .. }
             | ServerMsg::Notifications { req_id, .. }
@@ -592,6 +600,7 @@ fn reader_loop(mut stream: UnixStream, inner: Arc<Inner>) {
                 service,
                 method,
                 args,
+                caller,
             } => {
                 // D59: counted HERE, on the reader — a ParkHint behind this
                 // call in the same channel must find it already in flight.
@@ -616,7 +625,7 @@ fn reader_loop(mut stream: UnixStream, inner: Arc<Inner>) {
                         HANDLER_POLL,
                     );
                     let outcome = match handler {
-                        Some(h) => h(&service, &method, args),
+                        Some(h) => h(&service, &method, args, caller.as_ref()),
                         None => CallOutcome::Err {
                             code: "no_handler".into(),
                             message: "app registered no call handler".into(),
@@ -754,6 +763,22 @@ impl AppConn {
     pub fn on_call<H>(&self, handler: H)
     where
         H: Fn(&str, &str, Value) -> CallOutcome + Send + Sync + 'static,
+    {
+        *self.inner.on_call.lock().unwrap() =
+            Some(Arc::new(move |service: &str, method: &str, args: Value, _: Option<&pvos_proto::Caller>| {
+                handler(service, method, args)
+            }));
+    }
+
+    /// PVOS D374: as [`Self::on_call`], and the handler also receives the
+    /// caller: `Some` for a call that came through the REST door on a device
+    /// grant (`person`, the grant's `device`, and the person's `job_actor`
+    /// for `pvos.store` when they allowed background work), `None` for every
+    /// other call. Serve a person's data only to their own caller. Replaces
+    /// a handler set with `on_call`, and the other way round.
+    pub fn on_call_as<H>(&self, handler: H)
+    where
+        H: Fn(&str, &str, Value, Option<&pvos_proto::Caller>) -> CallOutcome + Send + Sync + 'static,
     {
         *self.inner.on_call.lock().unwrap() = Some(Arc::new(handler));
     }
@@ -1412,6 +1437,53 @@ impl AppConn {
         }
     }
 
+    /// PVOS D374: grant a device (its public key, hex) the right to call
+    /// `app`'s `operations` as `person`. Blocks while the owner's companion
+    /// approves. `ttl_ms` 0 never expires. → (grant ID, the key's
+    /// fingerprint, the expanded operations, expiry).
+    pub fn admin_device_add(
+        &self,
+        app: &str,
+        person: &str,
+        pubkey: &str,
+        label: &str,
+        operations: Vec<String>,
+        ttl_ms: u64,
+    ) -> Result<(String, String, Vec<String>, u64)> {
+        let (app, person, pubkey, label) = (app.to_string(), person.to_string(), pubkey.to_string(), label.to_string());
+        match self.request_within(Duration::from_secs(290), |req_id| ClientMsg::AdminDeviceAdd {
+            req_id,
+            app,
+            person,
+            pubkey,
+            label,
+            operations,
+            ttl_ms,
+        })? {
+            ServerMsg::DeviceAdded { grant_id, fingerprint, operations, expires_ms, .. } => {
+                Ok((grant_id, fingerprint, operations, expires_ms))
+            }
+            other => Err(unexpected("DeviceAdded", Some(other))),
+        }
+    }
+
+    /// PVOS D374: the device grants that are not revoked.
+    pub fn admin_device_list(&self) -> Result<Vec<pvos_proto::DeviceGrantInfo>> {
+        match self.request(|req_id| ClientMsg::AdminDeviceList { req_id })? {
+            ServerMsg::DeviceList { devices, .. } => Ok(devices),
+            other => Err(unexpected("DeviceList", Some(other))),
+        }
+    }
+
+    /// PVOS D374: end a device grant. Its next call fails.
+    pub fn admin_device_revoke(&self, grant_id: &str) -> Result<()> {
+        let grant_id = grant_id.to_string();
+        match self.request(|req_id| ClientMsg::AdminDeviceRevoke { req_id, grant_id })? {
+            ServerMsg::Ack { .. } => Ok(()),
+            other => Err(unexpected("Ack", Some(other))),
+        }
+    }
+
     /// PVOS D290: the tokens, without secrets.
     pub fn admin_token_list(&self) -> Result<Vec<pvos_proto::ApiTokenInfo>> {
         match self.request(|req_id| ClientMsg::AdminTokenList { req_id })? {
@@ -1463,6 +1535,44 @@ impl AppConn {
         match self.request(|req_id| ClientMsg::AdminTokenRevoke { req_id, token_id })? {
             ServerMsg::Ack { .. } => Ok(()),
             other => Err(unexpected("Ack", Some(other))),
+        }
+    }
+
+    /// PVOS D339: import the release staged at `dir` (absolute, on the
+    /// server) into the root forest → (kept releases, current, the imported
+    /// seq).
+    pub fn admin_release_import(&self, dir: &str) -> Result<ReleasesReply> {
+        let dir = dir.to_string();
+        releases_reply(self.request(|req_id| ClientMsg::AdminReleaseImport { req_id, dir })?)
+    }
+
+    /// PVOS D339: start release `seq` from pvosd's next start on.
+    pub fn admin_release_use(&self, seq: u64) -> Result<ReleasesReply> {
+        releases_reply(self.request(|req_id| ClientMsg::AdminReleaseUse { req_id, seq })?)
+    }
+
+    /// PVOS D339: the kept releases and `current`.
+    pub fn admin_release_list(&self) -> Result<ReleasesReply> {
+        releases_reply(self.request(|req_id| ClientMsg::AdminReleaseList { req_id })?)
+    }
+
+    /// PVOS D339 part 2: this server's settings (the record's JSON, `None`
+    /// before pvosd adopted them) and when they take effect.
+    pub fn admin_server_settings_show(&self) -> Result<(Option<Value>, String)> {
+        match self.request(|req_id| ClientMsg::AdminServerSettingsShow { req_id })? {
+            ServerMsg::ServerSettings { settings, notice, .. } => Ok((settings, notice)),
+            ServerMsg::Error { code, message, .. } => Err(SdkError::Server { code, message }),
+            other => Err(unexpected("ServerSettings", Some(other))),
+        }
+    }
+
+    /// PVOS D339 part 2: replace this server's settings → (what was stored,
+    /// when it takes effect).
+    pub fn admin_server_settings_set(&self, settings: Value) -> Result<(Option<Value>, String)> {
+        match self.request(|req_id| ClientMsg::AdminServerSettingsSet { req_id, settings })? {
+            ServerMsg::ServerSettings { settings, notice, .. } => Ok((settings, notice)),
+            ServerMsg::Error { code, message, .. } => Err(SdkError::Server { code, message }),
+            other => Err(unexpected("ServerSettings", Some(other))),
         }
     }
 
@@ -1652,6 +1762,10 @@ impl AppConn {
 
     /// D67 C2b: pair a companion through the daemon — it runs the handshake
     /// and writes the record. Returns (member, role, identity pubkey hex).
+    /// Pair `member`'s companion → (member, role, companion identity).
+    /// PVOS D350: when the member is paired already for this server's key and
+    /// these origins, the companion is not asked; [`Self::admin_pair_with`]
+    /// says whether it was, and can ask it anyway.
     pub fn admin_pair(
         &self,
         member: &str,
@@ -1659,6 +1773,21 @@ impl AppConn {
         socket: &str,
         origins: Vec<String>,
     ) -> Result<(String, String, String)> {
+        let p = self.admin_pair_with(member, server_name, socket, origins, false)?;
+        Ok((p.member, p.role, p.identity_pubkey_hex))
+    }
+
+    /// PVOS D350 — [`Self::admin_pair`], with `again` (ask the companion even
+    /// when nothing would change) and the answer's `unchanged` (it was not
+    /// asked).
+    pub fn admin_pair_with(
+        &self,
+        member: &str,
+        server_name: &str,
+        socket: &str,
+        origins: Vec<String>,
+        again: bool,
+    ) -> Result<PairResult> {
         let (member, server_name, socket) =
             (member.to_string(), server_name.to_string(), socket.to_string());
         match self.request(|req_id| ClientMsg::AdminPair {
@@ -1667,13 +1796,15 @@ impl AppConn {
             server_name,
             socket,
             origins,
+            again,
         })? {
             ServerMsg::Paired {
                 member,
                 role,
                 identity_pubkey_hex,
+                unchanged,
                 ..
-            } => Ok((member, role, identity_pubkey_hex)),
+            } => Ok(PairResult { member, role, identity_pubkey_hex, unchanged }),
             other => Err(unexpected("Paired", Some(other))),
         }
     }
@@ -1778,6 +1909,23 @@ fn unexpected(want: &str, got: Option<ServerMsg>) -> SdkError {
     }
 }
 
+/// PVOS D339: what the release admin calls answer.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ReleasesReply {
+    /// Oldest first.
+    pub releases: Vec<pvos_proto::ReleaseInfo>,
+    pub current: Option<u64>,
+    pub imported: Option<u64>,
+}
+
+fn releases_reply(msg: ServerMsg) -> Result<ReleasesReply> {
+    match msg {
+        ServerMsg::Releases { releases, current, imported, .. } => Ok(ReleasesReply { releases, current, imported }),
+        ServerMsg::Error { code, message, .. } => Err(SdkError::Server { code, message }),
+        other => Err(unexpected("Releases", Some(other))),
+    }
+}
+
 /// PVOS D335 — this app's signing key. pvosd hands it over at start on the
 /// file descriptor `PVOS_APP_KEY_FD` names, from the keychain, so it is never
 /// a file; from a pvosd before D335 it is `device.key` in `PVOS_APP_DIR`.
@@ -1826,11 +1974,7 @@ const HANDLER_WAIT: Duration = Duration::from_secs(10);
 const HANDLER_POLL: Duration = Duration::from_millis(25);
 
 /// D327: the handler, once there is one, waiting up to `wait` for it.
-fn await_handler(
-    get: impl Fn() -> Option<CallHandler>,
-    wait: Duration,
-    poll: Duration,
-) -> Option<CallHandler> {
+fn await_handler<H>(get: impl Fn() -> Option<H>, wait: Duration, poll: Duration) -> Option<H> {
     let start = std::time::Instant::now();
     loop {
         if let Some(h) = get() {
@@ -1892,7 +2036,7 @@ mod d327_await_handler {
     #[test]
     fn no_handler_at_all_still_ends() {
         let start = std::time::Instant::now();
-        let got = await_handler(|| None, Duration::from_millis(50), Duration::from_millis(5));
+        let got: Option<CallHandler> = await_handler(|| None, Duration::from_millis(50), Duration::from_millis(5));
         assert!(got.is_none());
         assert!(start.elapsed() >= Duration::from_millis(50));
     }
@@ -1922,4 +2066,16 @@ mod d316_park_decline {
         assert_eq!(park_decline(0, 2), Some("a request is still unanswered"));
         assert_eq!(park_decline(1, 1), Some("a service call is in flight"));
     }
+}
+
+/// PVOS D350 — what [`AppConn::admin_pair_with`] did.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PairResult {
+    pub member: String,
+    pub role: String,
+    /// The companion's identity key (hex).
+    pub identity_pubkey_hex: String,
+    /// Paired already for this server's key and these origins: the companion
+    /// was not asked and nothing was written.
+    pub unchanged: bool,
 }

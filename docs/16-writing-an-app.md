@@ -173,6 +173,47 @@ revoked.
     job actor per person who did, for `person_store_get`/`put` from a
     scheduled job. Ask nobody to allow it unless a job needs it.
 
+- **An app's API** (D290, D363). `api` on the service declaration names
+  the methods automation may call: Home Assistant, a script, cron, through
+  `POST /api/<service>.<method>` with a scoped token, or `pvos call` on
+  the server ([doc 18](18-automation-api.md)). A method only in `methods`
+  (a scheduler callback, an installer step) stays callable by a grant and
+  is not on the API. The convention every app follows:
+  - The service is the app's short name (`media.library`, `files.app`,
+    `system`); a published name stays, because grants name it.
+  - Methods are `snake_case`. **Reads are nouns** (`status`, `sources`,
+    `activity`); **actions are verbs** (`scan`, `match`, `stop_app`).
+  - **Every app has `status`**: one small object whose `state` is a short
+    word (`idle`, `scanning`, `ok`) plus the counts a sensor wants. Keep it
+    cheap: no storage reads.
+  - **Lists** take `limit` (default 50, at most 500), newest first.
+  - **Actions return at once** with what started (`{"started": …}`) or the
+    result; long work is followed through `status`. A second start while
+    one runs answers `busy`.
+  - **Errors** are `CallOutcome::Err` with `bad_input`, `not_found`,
+    `busy`, `forbidden` or `no_such_method`; the door maps them to 400,
+    404, 409, 403 and 404.
+  - An API method calls the same function as the window's button. It has
+    no person behind it (`actor`): the caller is the owner, through a token
+    the owner's companion signed. Leave out of the API what needs a
+    particular person, and a change that cannot be undone unless the
+    companion confirms it (`companion: true`, refused on the door).
+  - A call wakes a parked app and counts as use (D363), so keep `status`
+    working while the app is still loading (`state: "starting"`).
+  - **A device's call has a person behind it** (D374). A device grant
+    ([doc 18](18-automation-api.md) §2) lets a phone call your methods as
+    one person. Register with `conn.on_call_as(|service, method, args,
+    caller| …)` instead of `on_call` to receive it: `caller` is
+    `Some(Caller { via: "device", person, device, job_actor })` for such a
+    call and `None` for every other (a token, `pvos call`, another app).
+    `person` is the member's name, `device` the grant's ID, and
+    `job_actor` the person's job actor for `pvos.store` when they allowed
+    background work. Serve a person's data only to their own caller, and
+    refuse a method meant for devices when `caller` is `None`. Name such
+    methods' service `<app>.device`, which `pvos device add` offers by
+    default; a member adds a device for exactly those methods on their
+    own desktop (D377), and `person` is then that member.
+
 - **Who may do what** (D259). A UI event carries an opaque `actor`. Ask
   `pvos.actors` `holds` with `{"actor", "cap"}` for a system capability
   (`manage_apps` = the owner and admins) or `{"actor", "app_action"}` for
@@ -190,6 +231,13 @@ revoked.
 (`pvos grant --service pvos.keychain --entries a,b`, or the manifest's
 request). An entry the app writes is sealed to the app's key and escrowed
 to the owner's companion, so a rebuilt box can re-wrap it (D184).
+
+Entry names are one namespace on a PVOS, and an entry belongs to the app
+that stored it first: another app's `put` under the name is refused, its
+`get` denied, and since D365 the owner cannot even grant it. So start every
+name with your app's own word (`notes-api-key`, not `api-key`). D358's Files
+and Media both used `pvfs-identity` and one of them went without a key;
+Files' is now `files-pvfs-identity`.
 
 ```rust
 conn.call(&ProviderId::pvos(), "pvos.keychain", "put",
@@ -239,7 +287,11 @@ pvos share com.example.notes member   # if members should use it
 `pvos install` records where the folder is: the manifest's entrypoint
 becomes an absolute path into it, so the folder must stay. It imports `ui/`
 into the forest, pinned by hash (`integrity.ui_root`, M3.7), so pvosd never
-serves UI bytes from the host's disk. Re-run it to update. `pvos apps check` says whether the
+serves UI bytes from the host's disk. Its program is kept and pinned the same
+way (`integrity.binary`, D335), and so is each helper program it names in
+`runtime.sidecars` (D374): pvosd runs the pinned copies, the helpers beside
+the program, so an app starts a helper from its own program's folder
+(`std::env::current_exe()`), never from `PVOS_APP_DIR`. Re-run it to update. `pvos apps check` says whether the
 manifest pvosd enforces still matches the folder's.
 
 ## 10. Testing

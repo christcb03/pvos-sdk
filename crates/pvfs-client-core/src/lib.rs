@@ -1598,6 +1598,23 @@ fn unexpected(want: &str, got: &ServerMsg) -> ClientError {
 // exactly that certificate. Server *identity* is the pin; user identity is
 // still the challenge-response handshake on top.
 
+/// The crypto provider every PVFS TLS config is built with: ring (D378).
+///
+/// rustls 0.23.48 deprecates `ring::default_provider` ("no support for
+/// post-quantum algorithms") in favour of aws-lc-rs, and 0.23.49 deprecates
+/// the implicit `ClientConfig::builder()` / `ServerConfig::builder()` that
+/// picked the process default. PVFS keeps ring on purpose: aws-lc-sys's
+/// build is unproven on the musl, Mac and iPhone targets. So every config
+/// names this provider (`builder_with_provider`), and the deprecated call
+/// lives here. pvfsd reaches it through `pvfs_client`; pvfs-log's
+/// `ship::tls::provider` and the companion's `webtls::provider` are its
+/// twins (those crates do not depend on this one). The move to aws-lc-rs is
+/// its own BACKLOG item.
+#[allow(deprecated)]
+pub fn tls_provider() -> Arc<rustls::crypto::CryptoProvider> {
+    Arc::new(rustls::crypto::ring::default_provider())
+}
+
 /// Verifier that accepts exactly one certificate: the pinned one.
 #[derive(Debug)]
 struct PinnedCert {
@@ -1632,7 +1649,7 @@ impl rustls::client::danger::ServerCertVerifier for PinnedCert {
             message,
             cert,
             dss,
-            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+            &tls_provider().signature_verification_algorithms,
         )
     }
 
@@ -1646,12 +1663,12 @@ impl rustls::client::danger::ServerCertVerifier for PinnedCert {
             message,
             cert,
             dss,
-            &rustls::crypto::ring::default_provider().signature_verification_algorithms,
+            &tls_provider().signature_verification_algorithms,
         )
     }
 
     fn supported_verify_schemes(&self) -> Vec<rustls::SignatureScheme> {
-        rustls::crypto::ring::default_provider()
+        tls_provider()
             .signature_verification_algorithms
             .supported_schemes()
     }
@@ -1695,7 +1712,9 @@ fn tls_connect(
         .try_into()
         .map_err(|_| ClientError::Protocol("transport pin must be 32 bytes of hex".into()))?;
 
-    let config = rustls::ClientConfig::builder()
+    let config = rustls::ClientConfig::builder_with_provider(tls_provider())
+        .with_safe_default_protocol_versions()
+        .map_err(|e| ClientError::Protocol(format!("tls: {e}")))?
         .dangerous()
         .with_custom_certificate_verifier(Arc::new(PinnedCert { pin }))
         .with_no_client_auth();

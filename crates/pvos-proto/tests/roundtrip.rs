@@ -379,6 +379,49 @@ fn m2_service_messages_roundtrip() {
         service: "greeter".into(),
         method: "greet".into(),
         args: json!({"name": "sam"}),
+        caller: None,
+    });
+    // PVOS D374: a device grant's call names who is behind it.
+    roundtrip(&ServerMsg::IncomingServiceCall {
+        call_id: 10,
+        from: "pvos".into(),
+        service: "chat.device".into(),
+        method: "send".into(),
+        args: json!({}),
+        caller: Some(pvos_proto::Caller {
+            via: "device".into(),
+            person: "alice".into(),
+            device: "dev-1".into(),
+            job_actor: Some("j-abc".into()),
+        }),
+    });
+    // An older pvosd's frame (no caller) still reads.
+    let old: ServerMsg = serde_json::from_value(json!({
+        "type": "incoming_service_call", "call_id": 1, "from": "a", "service": "s", "method": "m", "args": {}
+    }))
+    .unwrap();
+    assert!(matches!(old, ServerMsg::IncomingServiceCall { caller: None, .. }));
+    roundtrip(&ClientMsg::AdminDeviceAdd {
+        req_id: 1,
+        app: "com.example.chat".into(),
+        person: "alice".into(),
+        pubkey: "02ab".into(),
+        label: "phone".into(),
+        operations: vec!["chat.device.*".into()],
+        ttl_ms: 0,
+    });
+    roundtrip(&ServerMsg::DeviceList {
+        req_id: 2,
+        devices: vec![pvos_proto::DeviceGrantInfo {
+            id: "dev-1".into(),
+            label: "phone".into(),
+            app: "com.example.chat".into(),
+            person: "alice".into(),
+            fingerprint: "ab12 cd34 ef56 7890".into(),
+            operations: vec!["chat.device.send".into()],
+            expires_ms: u64::MAX,
+            created_by: "owner".into(),
+        }],
     });
     roundtrip(&ServerMsg::ServiceEvent { topic: "job/j1".into(), payload: json!({"done": true}), provider: Some(ProviderId("greeter".into())) });
 }
@@ -688,6 +731,13 @@ fn viewmodel_roundtrips_and_pins_doc08_shape() {
     assert_eq!(v["type"], json!("tabs"));
     assert_eq!(v["labels"][1], json!("runs"));
 
+    // D358: `copy_text` — a command with a Copy button.
+    let copy = Component::CopyText { label: String::new(), text: "pvfs --forest media fleet enroll 02ab --rights r".into() };
+    roundtrip(&copy);
+    let v = serde_json::to_value(&copy).unwrap();
+    assert_eq!(v["type"], json!("copy_text"));
+    assert!(v.get("label").is_none(), "an empty label is left out");
+
     // D38: `image` + `card_grid` (the Media app is the consumer).
     roundtrip(&Component::Image {
         src: "/apps/com.x.media/asset/library/movies/Heat (1995)/poster".into(),
@@ -991,6 +1041,58 @@ fn desktop_ws_frames_roundtrip() {
     };
     roundtrip(&req);
     assert!(!serde_json::to_string(&req).unwrap().contains("\"node_id\""), "a revoke names no node");
+    // PVOS D377: a member's own devices — the list, adding (the page signs
+    // what it is asked), the result, ending one.
+    roundtrip(&DesktopToServer::DeviceList { token: "t".into() });
+    roundtrip(&DesktopToServer::DeviceAdd {
+        token: "t".into(),
+        app: "ai.ebabel.chat".into(),
+        label: "kim-phone".into(),
+        pubkey: "02ab".into(),
+        ttl_ms: 3_600_000,
+    });
+    assert_eq!(
+        serde_json::from_str::<DesktopToServer>(
+            r#"{"type":"device_add","token":"t","app":"a","pubkey":"02ab","ttl_ms":5}"#
+        )
+        .unwrap(),
+        DesktopToServer::DeviceAdd { token: "t".into(), app: "a".into(), label: String::new(), pubkey: "02ab".into(), ttl_ms: 5 },
+        "a device may have no name"
+    );
+    roundtrip(&DesktopToServer::DeviceGrantSig { id: "dev-1".into(), sig: "ab".into() });
+    roundtrip(&DesktopToServer::DeviceRevoke { token: "t".into(), grant_id: "dev-1".into() });
+    let devices = ServerToDesktop::Devices {
+        devices: vec![pvos_proto::DeviceGrantInfo {
+            id: "dev-1".into(),
+            label: "kim-phone".into(),
+            app: "ai.ebabel.chat".into(),
+            person: "kim".into(),
+            fingerprint: "ab:cd".into(),
+            operations: vec!["ebchat.device.send".into()],
+            expires_ms: 9,
+            created_by: "kim".into(),
+        }],
+        apps: vec![pvos_proto::DeviceAppInfo { app: "ai.ebabel.chat".into(), name: "eBChat".into() }],
+        note: String::new(),
+    };
+    roundtrip(&devices);
+    assert!(!serde_json::to_string(&devices).unwrap().contains("\"note\""), "no note when adding works");
+    roundtrip(&ServerToDesktop::Devices { devices: vec![], apps: vec![], note: "use the CLI".into() });
+    roundtrip(&ServerToDesktop::DeviceGrantRequest {
+        id: "dev-1".into(),
+        label: "kim-phone".into(),
+        app: "ai.ebabel.chat".into(),
+        person: "kim".into(),
+        pubkey: "02ab".into(),
+        operations: vec!["ebchat.device.send".into()],
+        expires_ms: 9,
+    });
+    roundtrip(&ServerToDesktop::DeviceAdded {
+        grant_id: "dev-1".into(),
+        fingerprint: "ab:cd".into(),
+        operations: vec!["ebchat.device.send".into()],
+        expires_ms: 9,
+    });
     roundtrip(&ServerToDesktop::SurfaceUpdate {
         app_id: "greeter".into(),
         surface: "main".into(),
@@ -1499,6 +1601,11 @@ fn settings_frames_roundtrip() {
             log_level: LogLevelView { configured: "info".into(), current: "debug".into(), until_ms: Some(1_700_000_060_000) },
         }),
         // PVOS D262: DNS for PVOS apps.
+        can_server: true,
+        server: Some(pvos_proto::desktop::ServerSettingsView {
+            settings: Some(json!({ "web_origins": ["https://pvos.example"] })),
+            notice: "from the next start".into(),
+        }),
         can_dns: true,
         dns: Some(pvos_proto::desktop::DnsView {
             config: Some(json!({ "split": [{ "domains": ["home.test"], "bare_names": true, "servers": ["192.0.2.53:53"] }], "default": [] })),
@@ -1628,6 +1735,29 @@ fn d64_mounts_frames_roundtrip() {
     )
     .unwrap();
     assert!(!old.can_mounts && old.mounts.is_none());
+}
+
+/// PVOS D345: this server's settings from the desktop.
+#[test]
+fn d345_server_settings_on_the_wire() {
+    use pvos_proto::desktop::{ServerSettingsView, SettingsOp, SettingsState};
+    let set = json!({ "web_origins": ["https://media.example"], "backup_keep_days": 21 });
+    roundtrip(&SettingsOp::ServerSettingsSet { settings: set.clone() });
+    let from_page: SettingsOp =
+        serde_json::from_str(r#"{"op":"server_settings_set","settings":{"web_origins":["https://media.example"],"backup_keep_days":21}}"#).unwrap();
+    assert_eq!(from_page, SettingsOp::ServerSettingsSet { settings: set.clone() });
+    let state = SettingsState {
+        can_server: true,
+        server: Some(ServerSettingsView { settings: Some(set), notice: "from the next start".into() }),
+        ..Default::default()
+    };
+    roundtrip(&state);
+    // A state from before D345 (without the two fields) still reads.
+    let mut before = serde_json::to_value(SettingsState::default()).unwrap();
+    before.as_object_mut().unwrap().remove("can_server");
+    before.as_object_mut().unwrap().remove("server");
+    let old: SettingsState = serde_json::from_value(before).unwrap();
+    assert!(!old.can_server && old.server.is_none());
 }
 
 #[test]
