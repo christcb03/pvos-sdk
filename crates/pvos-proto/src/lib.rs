@@ -43,8 +43,9 @@ pub use manifest::{
 };
 pub use share::{CreateShare, CreatedShare, ShareKind, ShareState, ShareSummary, SharedNode};
 pub use viewmodel::{
-    AlertLevel, Card, Component, DiagramChip, DiagramCluster, DiagramEdge, DiagramNode, FileCommand,
-    FileCrumb, FileEntry, FilePlace, RowButton, ViewModel,
+    AlertLevel, Card, ChatAttach, ChatBubble, ChatRoute, ChatThread, Component, DiagramChip,
+    DiagramCluster, DiagramEdge, DiagramNode, FileCommand, FileCrumb, FileEntry, FilePlace, RowButton,
+    ViewModel,
 };
 
 /// PVFS node id (hex string, opaque to PVOS).

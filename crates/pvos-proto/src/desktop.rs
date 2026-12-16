@@ -133,6 +133,10 @@ pub enum DesktopToServer {
         /// The device's public key: 33-byte compressed secp256k1, hex.
         pubkey: String,
         ttl_ms: u64,
+        /// PVOS D382: the pairing offer this device claimed. The key must be
+        /// the claimed one, and the device's wait gets the grant.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        offer: Option<String>,
     },
     /// PVOS D377: the page's signature (hex, compact) by the person's
     /// identity key over `device_grant_digest` of `DeviceGrantRequest`'s
@@ -141,6 +145,31 @@ pub enum DesktopToServer {
     /// PVOS D377: end one of this person's own device grants — answered
     /// with `Devices`.
     DeviceRevoke { token: String, grant_id: String },
+    /// PVOS D382: rename one of this person's own device grants — answered
+    /// with `Devices`. No signature: a name gives no authority.
+    DeviceRename { token: String, grant_id: String, name: String },
+    /// PVOS D382: show a pairing code for `app`. `origin` is the page's own
+    /// (`location.origin`), which the code carries; `name` (may be empty)
+    /// is the device's name. Answered with `PairOffered`.
+    PairOffer {
+        token: String,
+        app: String,
+        #[serde(default)]
+        name: String,
+        origin: String,
+    },
+    /// PVOS D382: an owner allows the device that claimed `offer`; their
+    /// companion signs, as `pvos device add`. `ttl_ms` 0 is "until
+    /// removed". (A member allows with `DeviceAdd { offer }`.)
+    PairAllow {
+        token: String,
+        offer: String,
+        #[serde(default)]
+        name: String,
+        ttl_ms: u64,
+    },
+    /// PVOS D382: "Not my phone" — the offer ends, and its device is told no.
+    PairDecline { token: String, offer: String },
 }
 
 /// What came back from the companion's `/relay` (M3.1).
@@ -880,6 +909,10 @@ pub enum ServerToDesktop {
         apps: Vec<DeviceAppInfo>,
         #[serde(default, skip_serializing_if = "String::is_empty")]
         note: String,
+        /// PVOS D382: an owner pairs a phone here and allows it with their
+        /// companion (`PairAllow`); a member with their passkey.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        owner: bool,
     },
     /// PVOS D377: sign this device grant. The page checks it is the one it
     /// asked for and builds `device_grant_digest` from these fields itself.
@@ -899,6 +932,35 @@ pub enum ServerToDesktop {
         fingerprint: String,
         operations: Vec<String>,
         expires_ms: u64,
+    },
+    /// PVOS D382: the pairing code to show, as SVG, until `expires_ms`.
+    PairOffered {
+        offer: String,
+        app: String,
+        person: String,
+        #[serde(default)]
+        name: String,
+        expires_ms: u64,
+        svg: String,
+    },
+    /// PVOS D382: a device claimed the code. The person compares
+    /// `fingerprint` with the device's screen before allowing it. `label`
+    /// is the device's suggested name.
+    PairClaimed {
+        offer: String,
+        label: String,
+        pubkey: String,
+        fingerprint: String,
+    },
+    /// PVOS D382: the offer ended: `granted` (with `grant_id`), `declined`,
+    /// `two_claims`, `expired` or `refused` (with `message`).
+    PairEnded {
+        offer: String,
+        outcome: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        grant_id: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        message: String,
     },
     /// D212: the session ended on the server (its grant or its 7-day window
     /// ran out) — the page goes to the sign-in screen and says `reason`.

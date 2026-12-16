@@ -114,8 +114,9 @@ button, list, table, form, alert, spinner, log, tabs, toggle, select, text_area,
 file_picker, date_time, schedule_at, chart`. Since then: `image, card_grid`
 (D38 Media), `segmented, combo` (D42/D44), `diagram` (D248 — boxes
 the viewer drags and resizes; releasing one fires its action with
-`{id, x, y, w, h}`), `file_pane` (D286 — one pane of the Files app), and
-`copy_text` (D358 — a command with a Copy button):
+`{id, x, y, w, h}`), `file_pane` (D286 — one pane of the Files app),
+`copy_text` (D358 — a command with a Copy button), and `chat` (D383 —
+eBChat's threads, bubbles and composer):
 
 - `segmented` — one row of mutually-exclusive buttons; clicking fires its
   `action` immediately and it never participates in a form submit.
@@ -137,6 +138,15 @@ the viewer drags and resizes; releasing one fires its action with
   `move` for a drop. Drag copies; shift-drag moves. When `confirm` is set
   the desktop asks once for that `confirm_id` and answers `replace` or
   `replace_no` (D287).
+- `chat` — a thread list beside one thread's bubbles and a composer
+  (D383). The app sends the threads, the open thread's bubbles, the
+  routes a message can take and what a picture may be; the desktop keeps
+  each thread's draft, the route picked for one message and the scroll,
+  and sends `{op, …}` on `action`: `open`, `send`, `older`, `retry`,
+  `discard`, `seen` (the newest bubble shown while the page is in front),
+  `show_picture`, and a picture as `pic_start`, `pic_piece` (≤ 512 KiB of
+  bytes each, base64) and `pic_end`. A picture too large or of a type the
+  app does not take is offered as a smaller JPEG copy made in the browser.
 - `copy_text` — a line to run somewhere else (a command), shown as code with
   a **Copy** button that puts it on the viewer's clipboard. It sends no
   event (D358). Files uses it for the one command that lets it read a forest.
@@ -187,7 +197,7 @@ owner off the tab they chose — an app uses it when it has something specific t
 show (a notification's "Show me" landing on a failed run's log).
 Deferred until a consumer needs them (D10 extend-by-demand): `grid, icon`
 (`image` was claimed by D38; `link` by D58; `diagram` by D248;
-`file_pane` by D286).
+`file_pane` by D286; `chat` by D383).
 
 ```jsonc
 {

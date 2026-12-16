@@ -213,6 +213,13 @@ revoked.
     methods' service `<app>.device`, which `pvos device add` offers by
     default; a member adds a device for exactly those methods on their
     own desktop (D377), and `person` is then that member.
+  - **What a newly paired device should know** (D382). Declare an
+    optional `pair_info` method on your `<app>.device` service to give a
+    phone something at pairing, such as your server key to pin. pvosd
+    calls it once, as the new device (the caller as above, possibly
+    before the person allowed background work), waits 2 s at most, and
+    puts your JSON answer (at most 4 KiB) under the pairing code's MAC.
+    Answer only public values: nothing secret, nothing of the person's.
 
 - **Who may do what** (D259). A UI event carries an opaque `actor`. Ask
   `pvos.actors` `holds` with `{"actor", "cap"}` for a system capability

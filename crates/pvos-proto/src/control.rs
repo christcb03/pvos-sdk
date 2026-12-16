@@ -406,6 +406,8 @@ pub enum ClientMsg {
     AdminDeviceList { req_id: u64 },
     /// PVOS D374: end a device grant; its next call fails. → `Ack`.
     AdminDeviceRevoke { req_id: u64, grant_id: String },
+    /// PVOS D382: rename a device grant (any person's). → `Ack`.
+    AdminDeviceRename { req_id: u64, grant_id: String, name: String },
     /// PVOS D290: API methods apps have declared. → `AppMethods`.
     AdminAppMethods { req_id: u64 },
     /// PVOS D290: call one declared API method. A method that is only
@@ -497,6 +499,7 @@ impl ClientMsg {
             ClientMsg::AdminDeviceAdd { .. } => "admin_device_add",
             ClientMsg::AdminDeviceList { .. } => "admin_device_list",
             ClientMsg::AdminDeviceRevoke { .. } => "admin_device_revoke",
+            ClientMsg::AdminDeviceRename { .. } => "admin_device_rename",
             ClientMsg::AdminAppMethods { .. } => "admin_app_methods",
             ClientMsg::AdminAppCall { .. } => "admin_app_call",
             ClientMsg::AdminReleaseImport { .. } => "admin_release_import",
@@ -814,6 +817,9 @@ pub struct DeviceGrantInfo {
     pub id: String,
     #[serde(default)]
     pub label: String,
+    /// PVOS D382: the name shown (the label until renamed).
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
     pub app: String,
     pub person: String,
     pub fingerprint: String,

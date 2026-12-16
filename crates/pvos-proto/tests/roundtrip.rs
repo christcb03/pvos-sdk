@@ -421,8 +421,10 @@ fn m2_service_messages_roundtrip() {
             operations: vec!["chat.device.send".into()],
             expires_ms: u64::MAX,
             created_by: "owner".into(),
+            name: String::new(),
         }],
     });
+    roundtrip(&ClientMsg::AdminDeviceRename { req_id: 3, grant_id: "dev-1".into(), name: "phone 2".into() });
     roundtrip(&ServerMsg::ServiceEvent { topic: "job/j1".into(), payload: json!({"done": true}), provider: Some(ProviderId("greeter".into())) });
 }
 
@@ -738,6 +740,77 @@ fn viewmodel_roundtrips_and_pins_doc08_shape() {
     assert_eq!(v["type"], json!("copy_text"));
     assert!(v.get("label").is_none(), "an empty label is left out");
 
+    // D383: `chat` — eBChat's threads, bubbles and composer.
+    let chat = Component::Chat {
+        id: "chats".into(),
+        action: "chat".into(),
+        threads: vec![pvos_proto::ChatThread {
+            key: "a:+15550100".into(),
+            title: "Alice".into(),
+            preview: "running late".into(),
+            time_ms: 1_765_800_000_000,
+            unread: 2,
+            badges: vec!["Voice".into()],
+            private: false,
+        }],
+        selected: "a:+15550100".into(),
+        title: "Alice".into(),
+        note: "Google Voice messages are not private.".into(),
+        bubbles: vec![
+            pvos_proto::ChatBubble {
+                id: "m:$1".into(),
+                mine: false,
+                text: "running late".into(),
+                image: None,
+                image_ratio: None,
+                picture: String::new(),
+                caption: String::new(),
+                sender: String::new(),
+                label: "Google Voice".into(),
+                time_ms: 1_765_800_000_000,
+                state: String::new(),
+                failed: false,
+                pending: false,
+                other: false,
+                reactions: vec!["👍 2".into()],
+            },
+            pvos_proto::ChatBubble {
+                id: "o:dsk-1".into(),
+                mine: true,
+                text: String::new(),
+                image: Some("data:image/png;base64,iVBORw0KGgo=".into()),
+                image_ratio: Some(1.5),
+                picture: String::new(),
+                caption: "the car".into(),
+                sender: String::new(),
+                label: String::new(),
+                time_ms: 1_765_800_060_000,
+                state: "Not sent: Google refused it".into(),
+                failed: true,
+                pending: false,
+                other: false,
+                reactions: vec![],
+            },
+        ],
+        more: true,
+        routes: vec![pvos_proto::ChatRoute { key: "gvoice:!a".into(), label: "Google Voice".into() }],
+        route: "gvoice:!a".into(),
+        placeholder: "Google Voice message".into(),
+        attach: Some(pvos_proto::ChatAttach { max_bytes: 2 << 20, types: vec!["image/jpeg".into()], jpeg: true }),
+        banner: String::new(),
+        banner_bad: false,
+        open: 3,
+    };
+    roundtrip(&chat);
+    let v = serde_json::to_value(&chat).unwrap();
+    assert_eq!(v["type"], json!("chat"));
+    assert_eq!(v["threads"][0]["unread"], json!(2));
+    assert_eq!(v["bubbles"][1]["failed"], json!(true));
+    assert!(v["bubbles"][0].get("mine").is_none(), "false flags are left out");
+    assert!(v.get("banner").is_none(), "an empty banner is left out");
+    let bare: Component = serde_json::from_value(json!({"type": "chat", "id": "c", "action": "a", "threads": []})).unwrap();
+    assert!(matches!(bare, Component::Chat { ref routes, open: 0, .. } if routes.is_empty()), "every field but id, action and threads is optional");
+
     // D38: `image` + `card_grid` (the Media app is the consumer).
     roundtrip(&Component::Image {
         src: "/apps/com.x.media/asset/library/movies/Heat (1995)/poster".into(),
@@ -1050,17 +1123,59 @@ fn desktop_ws_frames_roundtrip() {
         label: "kim-phone".into(),
         pubkey: "02ab".into(),
         ttl_ms: 3_600_000,
+        offer: None,
+    });
+    roundtrip(&DesktopToServer::DeviceAdd {
+        token: "t".into(),
+        app: "ai.ebabel.chat".into(),
+        label: "kim-phone".into(),
+        pubkey: "02ab".into(),
+        ttl_ms: 3_600_000,
+        offer: Some("9e0d".into()),
     });
     assert_eq!(
         serde_json::from_str::<DesktopToServer>(
             r#"{"type":"device_add","token":"t","app":"a","pubkey":"02ab","ttl_ms":5}"#
         )
         .unwrap(),
-        DesktopToServer::DeviceAdd { token: "t".into(), app: "a".into(), label: String::new(), pubkey: "02ab".into(), ttl_ms: 5 },
+        DesktopToServer::DeviceAdd { token: "t".into(), app: "a".into(), label: String::new(), pubkey: "02ab".into(), ttl_ms: 5, offer: None },
         "a device may have no name"
     );
     roundtrip(&DesktopToServer::DeviceGrantSig { id: "dev-1".into(), sig: "ab".into() });
     roundtrip(&DesktopToServer::DeviceRevoke { token: "t".into(), grant_id: "dev-1".into() });
+    // PVOS D382: pairing by QR code, and names.
+    roundtrip(&DesktopToServer::DeviceRename { token: "t".into(), grant_id: "dev-1".into(), name: "Kim's iPhone".into() });
+    roundtrip(&DesktopToServer::PairOffer {
+        token: "t".into(),
+        app: "ai.ebabel.chat".into(),
+        name: "Kim's iPhone".into(),
+        origin: "https://pvos.example".into(),
+    });
+    assert_eq!(
+        serde_json::from_str::<DesktopToServer>(r#"{"type":"pair_offer","token":"t","app":"a","origin":"https://o"}"#).unwrap(),
+        DesktopToServer::PairOffer { token: "t".into(), app: "a".into(), name: String::new(), origin: "https://o".into() },
+        "a code may be shown before the device has a name"
+    );
+    roundtrip(&DesktopToServer::PairAllow { token: "t".into(), offer: "9e0d".into(), name: "x".into(), ttl_ms: 0 });
+    roundtrip(&DesktopToServer::PairDecline { token: "t".into(), offer: "9e0d".into() });
+    roundtrip(&ServerToDesktop::PairOffered {
+        offer: "9e0d".into(),
+        app: "ai.ebabel.chat".into(),
+        person: "kim".into(),
+        name: "Kim's iPhone".into(),
+        expires_ms: 9,
+        svg: "<svg/>".into(),
+    });
+    roundtrip(&ServerToDesktop::PairClaimed {
+        offer: "9e0d".into(),
+        label: "eBChat on iPhone".into(),
+        pubkey: "02ab".into(),
+        fingerprint: "ab12 cd34 ef56 7890".into(),
+    });
+    let ended = ServerToDesktop::PairEnded { offer: "9e0d".into(), outcome: "declined".into(), grant_id: String::new(), message: String::new() };
+    roundtrip(&ended);
+    assert_eq!(serde_json::to_string(&ended).unwrap(), r#"{"type":"pair_ended","offer":"9e0d","outcome":"declined"}"#);
+    roundtrip(&ServerToDesktop::PairEnded { offer: "9e0d".into(), outcome: "granted".into(), grant_id: "dev-1".into(), message: String::new() });
     let devices = ServerToDesktop::Devices {
         devices: vec![pvos_proto::DeviceGrantInfo {
             id: "dev-1".into(),
@@ -1071,13 +1186,16 @@ fn desktop_ws_frames_roundtrip() {
             operations: vec!["ebchat.device.send".into()],
             expires_ms: 9,
             created_by: "kim".into(),
+            name: "Kim's iPhone".into(),
         }],
         apps: vec![pvos_proto::DeviceAppInfo { app: "ai.ebabel.chat".into(), name: "eBChat".into() }],
         note: String::new(),
+        owner: false,
     };
     roundtrip(&devices);
     assert!(!serde_json::to_string(&devices).unwrap().contains("\"note\""), "no note when adding works");
-    roundtrip(&ServerToDesktop::Devices { devices: vec![], apps: vec![], note: "use the CLI".into() });
+    assert!(!serde_json::to_string(&devices).unwrap().contains("\"owner\""), "a member's view says nothing of owners");
+    roundtrip(&ServerToDesktop::Devices { devices: vec![], apps: vec![], note: "use the CLI".into(), owner: true });
     roundtrip(&ServerToDesktop::DeviceGrantRequest {
         id: "dev-1".into(),
         label: "kim-phone".into(),

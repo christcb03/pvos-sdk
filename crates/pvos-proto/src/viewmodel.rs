@@ -9,8 +9,9 @@
 //! (D38 Media), `segmented, combo` (D42/D44 browse filters — combo
 //! carries the chip/multi-select mode), `link` (D58 — Play on Plex),
 //! `diagram` (D248 — boxes the viewer drags and resizes), and `file_pane`
-//! (D286 — one pane of the Files app; the desktop keeps the selection).
-//! `grid` and `icon` remain unclaimed.
+//! (D286 — one pane of the Files app; the desktop keeps the selection),
+//! and `chat` (D383 — eBChat: threads, bubbles and a composer that keeps
+//! its drafts). `grid` and `icon` remain unclaimed.
 //! Streaming append is the `log` component, fed incrementally by `AppendLog`
 //! (D2) rather than a full re-push. pvosd relays view models opaquely (D47:
 //! `PushViewModel.view_model` is a JSON value), so a new component needs a
@@ -350,10 +351,145 @@ pub enum Component {
         #[serde(default, skip_serializing_if = "is_zero")]
         confirm_id: u64,
     },
+    /// PVOS D383 — a chat: a list of threads beside one open thread's
+    /// bubbles and a composer (eBChat on the desktop). The desktop keeps
+    /// each thread's draft, the route picked for the message being
+    /// written, and the scroll; every event is `action` with `{op, …}`
+    /// (`open`, `send`, `older`, `retry`, `discard`, `seen`,
+    /// `show_picture`, `pic_start`, `pic_piece`, `pic_end`; PVOS
+    /// docs/milestones/D383-chat-component.md §2). Text is drawn as text;
+    /// a bubble's `image` follows `Image`'s same-origin rule. pvosd does
+    /// not interpret this; only the desktop draws it.
+    Chat {
+        id: String,
+        action: String,
+        threads: Vec<ChatThread>,
+        /// The open thread's key; empty for none.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        selected: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        title: String,
+        /// A line above the open thread's bubbles.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        note: String,
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        bubbles: Vec<ChatBubble>,
+        /// Older messages exist: the desktop offers "Show older".
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        more: bool,
+        /// Where the next message can go. Empty: no composer.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        routes: Vec<ChatRoute>,
+        /// Where it goes unless the person picks another for that message.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        route: String,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        placeholder: String,
+        /// What a picture sent here may be. Absent: no picture button.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        attach: Option<ChatAttach>,
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        banner: String,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        banner_bad: bool,
+        /// Ask the desktop to show `selected`: honoured when it changes,
+        /// like `Tabs::active`, so a re-push never moves the viewer.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        open: u64,
+    },
 }
 
 fn is_zero(n: &u64) -> bool {
     *n == 0
+}
+
+/// One row of a [`Component::Chat`]'s thread list. `key` is the app's
+/// stable identity for the thread, echoed in `open`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChatThread {
+    pub key: String,
+    pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub preview: String,
+    /// The newest activity, epoch ms; the desktop writes it in the
+    /// viewer's time zone.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub time_ms: u64,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub unread: u64,
+    /// A short label per service in the thread ("Voice ·0100").
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub badges: Vec<String>,
+    /// Every conversation in it is end to end.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub private: bool,
+}
+
+/// One bubble of a [`Component::Chat`]. `id` is the app's stable identity
+/// for it (a message, or a send not taken yet).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChatBubble {
+    pub id: String,
+    /// The person's own: drawn on the right.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub mine: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
+    /// A picture: a `data:image/…` URI or a same-origin path.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<String>,
+    /// Width over height, so the space is kept while it loads.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image_ratio: Option<f64>,
+    /// A picture not sent inline ("Picture · 1.2 MB"): the desktop draws a
+    /// button that sends `show_picture`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub picture: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub caption: String,
+    /// Who sent it, in a group.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub sender: String,
+    /// The service, where it changes from the bubble before.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub label: String,
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub time_ms: u64,
+    /// The line under it ("Delivered", "Not sent: …"); drawn when set.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub state: String,
+    /// A failed send: the desktop adds Retry and Delete.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub failed: bool,
+    /// Not taken by the service yet: drawn faded.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub pending: bool,
+    /// Something not drawn as a message (a voicemail): drawn in italics.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub other: bool,
+    /// The emoji on it, each once, with a count when several chose it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub reactions: Vec<String>,
+}
+
+/// Where a [`Component::Chat`] message can go ("Google Voice ·0100").
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChatRoute {
+    pub key: String,
+    pub label: String,
+}
+
+/// What a picture sent from a [`Component::Chat`] may be. The desktop
+/// checks it before sending and offers a smaller copy (JPEG, when `jpeg`)
+/// for one that is too large or of a type not in `types`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChatAttach {
+    pub max_bytes: u64,
+    /// MIME types taken as they are; empty takes any picture.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub types: Vec<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub jpeg: bool,
 }
 
 /// A service sitting inside the server it runs on.

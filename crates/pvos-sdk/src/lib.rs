@@ -1484,6 +1484,16 @@ impl AppConn {
         }
     }
 
+    /// PVOS D382: rename a device grant. A name gives no authority, so no
+    /// companion signs it.
+    pub fn admin_device_rename(&self, grant_id: &str, name: &str) -> Result<()> {
+        let (grant_id, name) = (grant_id.to_string(), name.to_string());
+        match self.request(|req_id| ClientMsg::AdminDeviceRename { req_id, grant_id, name })? {
+            ServerMsg::Ack { .. } => Ok(()),
+            other => Err(unexpected("Ack", Some(other))),
+        }
+    }
+
     /// PVOS D290: the tokens, without secrets.
     pub fn admin_token_list(&self) -> Result<Vec<pvos_proto::ApiTokenInfo>> {
         match self.request(|req_id| ClientMsg::AdminTokenList { req_id })? {
