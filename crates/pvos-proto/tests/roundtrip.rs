@@ -811,6 +811,29 @@ fn viewmodel_roundtrips_and_pins_doc08_shape() {
     let bare: Component = serde_json::from_value(json!({"type": "chat", "id": "c", "action": "a", "threads": []})).unwrap();
     assert!(matches!(bare, Component::Chat { ref routes, open: 0, .. } if routes.is_empty()), "every field but id, action and threads is optional");
 
+    // D384: `live_view` — a page run on the server, shown live.
+    let live = Component::LiveView {
+        id: "signin-1".into(),
+        action: "signin".into(),
+        frame: "data:image/jpeg;base64,/9j/4AAQ".into(),
+        width: 1000,
+        height: 700,
+        seq: 7,
+        address: "accounts.google.com".into(),
+        status: String::new(),
+        label: "Google sign-in".into(),
+    };
+    let v = serde_json::to_value(&live).unwrap();
+    assert_eq!(v["type"], json!("live_view"));
+    assert_eq!(v["seq"], json!(7));
+    assert!(v.get("status").is_none(), "an empty status is left out");
+    roundtrip(&live);
+    let bare: Component = serde_json::from_value(json!({"type": "live_view", "id": "l", "action": "a"})).unwrap();
+    assert!(
+        matches!(bare, Component::LiveView { ref frame, width: 0, seq: 0, .. } if frame.is_empty()),
+        "every field but id and action is optional"
+    );
+
     // D38: `image` + `card_grid` (the Media app is the consumer).
     roundtrip(&Component::Image {
         src: "/apps/com.x.media/asset/library/movies/Heat (1995)/poster".into(),

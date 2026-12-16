@@ -397,6 +397,43 @@ pub enum Component {
         #[serde(default, skip_serializing_if = "is_zero")]
         open: u64,
     },
+    /// PVOS D384 — a picture that changes, with the pointer, wheel, keys
+    /// and paste sent back: a page the app runs on the server, shown live
+    /// (eBChat's Google sign-in). Every event is `action` with `{op, …}`:
+    /// `start` once (`width`, `height` of the space it has, the browser's
+    /// `time_zone` and `lang`), `ack` (`seq`) after a frame is drawn,
+    /// `pointer` (`type` move/down/up/wheel, `x`, `y` in the frame's
+    /// pixels, `button`, `buttons`, `clicks`, `dx`, `dy`, `mods`), `key`
+    /// (`type` down/up, `key`, `code`, `mods`) and `paste` (`text`); PVOS
+    /// docs/milestones/D384-live-view.md. `frame` follows `Image`'s rule
+    /// for inline pictures (JPEG or PNG only); anything else is not drawn.
+    /// pvosd does not interpret this; only the desktop draws it.
+    LiveView {
+        /// Keys the page's state; a new id is a new session (a new `start`).
+        id: String,
+        action: String,
+        /// The newest frame, `data:image/jpeg;base64,…` (or PNG). Empty:
+        /// nothing to show yet.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        frame: String,
+        /// The frame's size in pixels; pointer positions are sent in these.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        width: u64,
+        #[serde(default, skip_serializing_if = "is_zero")]
+        height: u64,
+        /// The frame's number, acknowledged once drawn.
+        #[serde(default, skip_serializing_if = "is_zero")]
+        seq: u64,
+        /// A line above the picture (the site shown now).
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        address: String,
+        /// A line under it.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        status: String,
+        /// What a screen reader says for it.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        label: String,
+    },
 }
 
 fn is_zero(n: &u64) -> bool {

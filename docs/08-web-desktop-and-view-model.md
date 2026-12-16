@@ -115,8 +115,9 @@ file_picker, date_time, schedule_at, chart`. Since then: `image, card_grid`
 (D38 Media), `segmented, combo` (D42/D44), `diagram` (D248 — boxes
 the viewer drags and resizes; releasing one fires its action with
 `{id, x, y, w, h}`), `file_pane` (D286 — one pane of the Files app),
-`copy_text` (D358 — a command with a Copy button), and `chat` (D383 —
-eBChat's threads, bubbles and composer):
+`copy_text` (D358 — a command with a Copy button), `chat` (D383 —
+eBChat's threads, bubbles and composer), and `live_view` (D384 — a page
+the app runs on the server, shown live):
 
 - `segmented` — one row of mutually-exclusive buttons; clicking fires its
   `action` immediately and it never participates in a form submit.
@@ -147,6 +148,13 @@ eBChat's threads, bubbles and composer):
   `show_picture`, and a picture as `pic_start`, `pic_piece` (≤ 512 KiB of
   bytes each, base64) and `pic_end`. A picture too large or of a type the
   app does not take is offered as a smaller JPEG copy made in the browser.
+- `live_view` — frames the app pushes (inline JPEG or PNG only), with the
+  pointer, wheel, keys and paste sent back (D384, eBChat's Google
+  sign-in). `{op, …}` on `action`: `start` once (the space it has, the
+  browser's time zone and language), `ack` after each frame is drawn (the
+  app sends the next only then), `pointer` (in the frame's pixels; moves
+  and wheel at most one per 40 ms), `key` (every key but the paste
+  shortcut, while it has focus) and `paste` (text, ≤ 4096 characters).
 - `copy_text` — a line to run somewhere else (a command), shown as code with
   a **Copy** button that puts it on the viewer's clipboard. It sends no
   event (D358). Files uses it for the one command that lets it read a forest.
@@ -197,7 +205,7 @@ owner off the tab they chose — an app uses it when it has something specific t
 show (a notification's "Show me" landing on a failed run's log).
 Deferred until a consumer needs them (D10 extend-by-demand): `grid, icon`
 (`image` was claimed by D38; `link` by D58; `diagram` by D248;
-`file_pane` by D286; `chat` by D383).
+`file_pane` by D286; `chat` by D383; `live_view` by D384).
 
 ```jsonc
 {

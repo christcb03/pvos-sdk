@@ -39,10 +39,10 @@ Depend on a release by its tag:
 
 ```toml
 [dependencies]
-pvos-sdk = { git = "https://github.com/christcb03/pvos-sdk", tag = "v0.1.5" }
+pvos-sdk = { git = "https://github.com/christcb03/pvos-sdk", tag = "v0.1.6" }
 
 [dev-dependencies]
-pvos-devkit = { git = "https://github.com/christcb03/pvos-sdk", tag = "v0.1.5" }
+pvos-devkit = { git = "https://github.com/christcb03/pvos-sdk", tag = "v0.1.6" }
 ```
 
 ## What PVOS is
