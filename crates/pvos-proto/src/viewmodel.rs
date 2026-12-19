@@ -357,7 +357,9 @@ pub enum Component {
     /// written, and the scroll; every event is `action` with `{op, …}`
     /// (`open`, `send`, `older`, `retry`, `discard`, `seen`,
     /// `show_picture`, `pic_start`, `pic_piece`, `pic_end`; PVOS
-    /// docs/milestones/D383-chat-component.md §2). Text is drawn as text;
+    /// docs/milestones/D383-chat-component.md §2; D389 adds `new`,
+    /// `to_add`, `to_remove`, `from`, `compose_cancel`, and `send` and
+    /// `pic_start` with key `new`). Text is drawn as text;
     /// a bubble's `image` follows `Image`'s same-origin rule. pvosd does
     /// not interpret this; only the desktop draws it.
     Chat {
@@ -396,6 +398,16 @@ pub enum Component {
         /// like `Tabs::active`, so a re-push never moves the viewer.
         #[serde(default, skip_serializing_if = "is_zero")]
         open: u64,
+        /// D389: the label of a button above the thread list that sends
+        /// `new` ("New message"). Empty: no button.
+        #[serde(default, skip_serializing_if = "String::is_empty")]
+        new_label: String,
+        /// D389: a new message being written. While set, the right side
+        /// is a "To:" field over `bubbles` (empty, or a thread the
+        /// recipients already have) and the composer, whose key is `new`.
+        /// Boxed: it would make every component as large as itself.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        compose: Option<Box<ChatCompose>>,
     },
     /// PVOS D384 — a picture that changes, with the pointer, wheel, keys
     /// and paste sent back: a page the app runs on the server, shown live
@@ -514,6 +526,62 @@ pub struct ChatBubble {
 pub struct ChatRoute {
     pub key: String,
     pub label: String,
+}
+
+/// D389: a new message's recipients and where it goes from. The desktop
+/// keeps what is being typed in the "To:" field and filters `options`
+/// itself (on the label, the detail, and a value's digits), so no keystroke
+/// goes to the app; a chip is added with `to_add` (`value`: an option's,
+/// or the text typed) and removed with `to_remove`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ChatCompose {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub to: Vec<ChatChip>,
+    /// Suggestions for the "To:" field.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub options: Vec<ChatOption>,
+    /// The accounts it can go from; more than one: the desktop offers a
+    /// choice, sent as `from` (`value`).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub froms: Vec<ChatRoute>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub from: String,
+    /// A line under the "To:" field ("These people already have a
+    /// thread…"), red when `note_bad`.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub note_bad: bool,
+    /// The message can go: the composer's Send is enabled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub ready: bool,
+    /// The "To:" field's placeholder.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub placeholder: String,
+}
+
+/// D389: one recipient in a [`ChatCompose`].
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChatChip {
+    /// The app's identity for it, echoed in `to_remove`.
+    pub value: String,
+    pub label: String,
+    /// It cannot be sent to: drawn red, with `note` as its title.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub bad: bool,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
+}
+
+/// D389: one suggestion for a [`ChatCompose`]'s "To:" field.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ChatOption {
+    /// Sent as `to_add`'s `value` when picked.
+    pub value: String,
+    pub label: String,
+    /// A second, quieter line ("mobile · (404) 555-0100").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub detail: String,
 }
 
 /// What a picture sent from a [`Component::Chat`] may be. The desktop

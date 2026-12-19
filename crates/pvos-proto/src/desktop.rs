@@ -170,6 +170,21 @@ pub enum DesktopToServer {
     },
     /// PVOS D382: "Not my phone" — the offer ends, and its device is told no.
     PairDecline { token: String, offer: String },
+    /// PVOS D387: "Set up this browser" — a private app's client (a Mode P
+    /// window of `app`) handed the shell its P-256 key and, optionally, the
+    /// app's own key for this browser. pvosd answers `PairClaimed` for an
+    /// offer already claimed by that key; the person allows it as a paired
+    /// device (`PairAllow`, or `DeviceAdd { offer }`) or declines it.
+    PrivateSetup {
+        token: String,
+        app: String,
+        #[serde(default)]
+        name: String,
+        /// `p256:` + base64url of the 65-byte point.
+        pubkey: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app_key: Option<String>,
+    },
 }
 
 /// What came back from the companion's `/relay` (M3.1).
@@ -924,6 +939,10 @@ pub enum ServerToDesktop {
         pubkey: String,
         operations: Vec<String>,
         expires_ms: u64,
+        /// PVOS D387: present, the page signs `device_grant_digest_v2`,
+        /// which covers it.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app_key: Option<String>,
     },
     /// PVOS D377: the grant is stored. `fingerprint` is the device key's, to
     /// compare with the one the device shows.
@@ -951,6 +970,12 @@ pub enum ServerToDesktop {
         label: String,
         pubkey: String,
         fingerprint: String,
+        /// PVOS D387: the app key the approval will cover.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        app_key: Option<String>,
+        /// PVOS D387: this claim is a browser's, from a private app's window.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        private_setup: bool,
     },
     /// PVOS D382: the offer ended: `granted` (with `grant_id`), `declined`,
     /// `two_claims`, `expired` or `refused` (with `message`).

@@ -198,6 +198,12 @@ pub enum ClientMsg {
         /// such an install with `takeover`; an upgrade never needs it.
         #[serde(default, skip_serializing_if = "std::ops::Not::not")]
         take_over: bool,
+        /// PVOS D387: a private app's signed client — the files of its
+        /// bundle folder, `SIGNATURE` among them. A pvosd without
+        /// [`OP_INSTALL_PRIVATE`] would drop it, so a client checks
+        /// `daemon_ops` first.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        private: Option<Vec<UiFile>>,
     },
     AdminGrant {
         req_id: u64,
@@ -631,6 +637,12 @@ pub enum ServerMsg {
         /// The pinned `integrity.ui_root`; `None` when no `ui/` was sent.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         ui_root: Option<String>,
+        /// PVOS D387: the pinned `integrity.private_root`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        private_root: Option<String>,
+        /// PVOS D387: the publisher key that signed the private client.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        publisher_key: Option<String>,
         /// The live pvfsd's wire protocol, for the D63 install warning.
         pvfs_proto: u32,
     },
@@ -903,6 +915,9 @@ pub struct InviteInfo {
 /// D195: the `AdminState.daemon_ops` entry for [`ClientMsg::AdminInstallApp`]
 /// (its wire tag).
 pub const OP_INSTALL_APP: &str = "admin_install_app";
+/// PVOS D387: this pvosd installs private apps — it reads
+/// `AdminInstallApp.private`, verifies and pins it.
+pub const OP_INSTALL_PRIVATE: &str = "admin_install_private";
 /// PVOS D339: this pvosd answers `AdminReleaseImport`/`Use`/`List` (in
 /// `AdminState.daemon_ops`).
 pub const OP_RELEASE: &str = "admin_release";
@@ -962,6 +977,11 @@ pub struct AdminAppInfo {
     /// route checks the file; a page that cannot load it draws initials.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub icon: Option<String>,
+    /// PVOS D387: where a private app's client is served
+    /// (`https://<host>.<domain>/`) — what its Mode P window frames. `None`
+    /// for an app that is not private.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_url: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

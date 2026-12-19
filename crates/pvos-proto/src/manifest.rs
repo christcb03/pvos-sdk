@@ -90,6 +90,10 @@ pub struct ServiceRef {
 pub enum SurfaceMode {
     Iframe,
     Viewmodel,
+    /// PVOS D387 (D385 §6) — Mode P: the app's signed private client, served
+    /// on an origin of its own and framed by the desktop. Needs a `private`
+    /// section.
+    Private,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -142,6 +146,12 @@ pub struct Integrity {
     /// install, never by the caller.
     #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
     pub sidecars: std::collections::BTreeMap<String, String>,
+    /// PVOS D387 — the digest of the app's private client as imported at
+    /// `/apps/<id>/private` (the `ui_root` digest, over that folder). Set by
+    /// the install, after the publisher's signature verified, never by the
+    /// caller.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private_root: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -195,6 +205,132 @@ pub struct AppManifest {
     pub runtime: Runtime,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub integrity: Option<Integrity>,
+    /// PVOS D387 (D385 §4) — what this app keeps private: a browser client
+    /// signed by its publisher, served on its own origin.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub private: Option<PrivateSection>,
+}
+
+/// PVOS D387 (D385 §4) — a manifest's `private` section.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrivateSection {
+    pub client: PrivateClient,
+    /// Which relay features the app may use (D385 §7). Kept for step 2.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub relay: Option<PrivateRelay>,
+    /// One line shown at install and on the app's info (1–200 characters).
+    pub summary: String,
+}
+
+/// PVOS D387 — the private client: where it is in the package, the host it
+/// is served on, and the keys its bundle must be signed by.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct PrivateClient {
+    /// The folder in the app's package, a plain name. Default `private`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bundle: Option<String>,
+    /// The first label of the origin it is served on: `<host>.<domain>`.
+    pub host: String,
+    /// The publisher's keys, `p256:<base64url of the 65-byte point>`.
+    pub publisher: Vec<String>,
+}
+
+impl PrivateClient {
+    /// The package folder holding the client.
+    pub fn bundle_dir(&self) -> &str {
+        self.bundle.as_deref().unwrap_or("private")
+    }
+}
+
+/// PVOS D387 (D385 §7) — the relay features a private app may use. Nothing
+/// reads these before step 2.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct PrivateRelay {
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub mailboxes: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub channels: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub blobs: bool,
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub archive: bool,
+}
+
+/// PVOS D387 — first labels a private client may not take: they are PVOS's
+/// own, or what people expect to find on a domain.
+pub const RESERVED_PRIVATE_HOSTS: &[&str] = &["share", "www", "api", "pvos", "mail", "auth"];
+
+/// PVOS D387 — the most publisher keys a private client names.
+pub const MAX_PUBLISHER_KEYS: usize = 4;
+
+/// PVOS D387 — whether `host` may be a private client's first label: 1–32 of
+/// `a-z 0-9 -`, not starting or ending with `-`, not reserved.
+pub fn private_host_ok(host: &str) -> bool {
+    (1..=32).contains(&host.len())
+        && host.chars().all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+        && !host.starts_with('-')
+        && !host.ends_with('-')
+        && !RESERVED_PRIVATE_HOSTS.contains(&host)
+}
+
+/// PVOS D387 — the 65 bytes of a `p256:` publisher key, if it is one: base64
+/// url-safe without padding, an uncompressed point (`0x04` first). Whether
+/// the bytes are a point is proved when the key's signature verifies.
+pub fn parse_p256_key(key: &str) -> Option<Vec<u8>> {
+    use base64::Engine as _;
+    let b64 = key.strip_prefix("p256:")?;
+    let raw = base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(b64).ok()?;
+    (raw.len() == 65 && raw[0] == 0x04).then_some(raw)
+}
+
+/// PVOS D387 — refuse a manifest whose private parts are wrong, with the
+/// reason: a `private` surface without a section, more than one, or a
+/// section with a bad bundle folder, host, key list or summary.
+pub fn check_private(m: &AppManifest) -> Result<(), String> {
+    let private_surfaces = m.ui.surfaces.iter().filter(|s| s.mode == SurfaceMode::Private).count();
+    let Some(p) = &m.private else {
+        if private_surfaces > 0 {
+            return Err("a 'private' surface needs a 'private' section".into());
+        }
+        return Ok(());
+    };
+    if private_surfaces != 1 {
+        return Err("a private app has exactly one surface with mode 'private'".into());
+    }
+    let dir = p.client.bundle_dir();
+    if !(1..=64).contains(&dir.len())
+        || dir.starts_with('.')
+        || !dir.chars().all(|c| c.is_ascii_alphanumeric() || "._-".contains(c))
+    {
+        return Err(format!("private.client.bundle '{dir}': a plain folder name, 1–64 of A-Z a-z 0-9 . _ -"));
+    }
+    if !private_host_ok(&p.client.host) {
+        return Err(format!(
+            "private.client.host '{}': 1–32 of a-z 0-9 -, not starting or ending with '-', and not one of {}",
+            p.client.host,
+            RESERVED_PRIVATE_HOSTS.join(", ")
+        ));
+    }
+    let keys = &p.client.publisher;
+    if keys.is_empty() || keys.len() > MAX_PUBLISHER_KEYS {
+        return Err(format!("private.client.publisher: 1–{MAX_PUBLISHER_KEYS} keys"));
+    }
+    let mut seen = std::collections::HashSet::new();
+    for k in keys {
+        if parse_p256_key(k).is_none() {
+            return Err(format!(
+                "private.client.publisher: '{k}' is not a P-256 key (p256: and 65 bytes, base64url, 0x04 first)"
+            ));
+        }
+        if !seen.insert(k.as_str()) {
+            return Err(format!("private.client.publisher: '{k}' is named twice"));
+        }
+    }
+    let summary = p.summary.trim();
+    if summary.is_empty() || p.summary.chars().count() > 200 || p.summary.contains(['\n', '\r']) {
+        return Err("private.summary: one line of 1–200 characters".into());
+    }
+    Ok(())
 }
 
 /// PVOS D259 — one thing a member may be allowed to do in an app.
@@ -285,4 +421,69 @@ pub struct Requires {
 
 fn is_zero(n: &u32) -> bool {
     *n == 0
+}
+
+#[cfg(test)]
+mod d387_private_tests {
+    use super::*;
+
+    const KEY: &str = "p256:BAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA";
+
+    fn manifest(private: Option<serde_json::Value>, mode: &str) -> AppManifest {
+        let mut v = serde_json::json!({
+            "id": "chat", "version": "1.0.0", "api_version": 1, "display_name": "Chat",
+            "tier": "user", "residency": "integrated",
+            "runtime": { "kind": "native", "entrypoint": "./run.sh" },
+            "ui": { "surfaces": [ { "name": "main", "mode": mode } ] }
+        });
+        if let Some(p) = private {
+            v["private"] = p;
+        }
+        serde_json::from_value(v).expect("a manifest")
+    }
+
+    fn section(host: &str, keys: &[&str], summary: &str) -> serde_json::Value {
+        serde_json::json!({ "client": { "host": host, "publisher": keys }, "summary": summary })
+    }
+
+    #[test]
+    fn the_test_key_is_a_well_formed_p256_key() {
+        assert_eq!(parse_p256_key(KEY).map(|k| k.len()), Some(65));
+        assert!(parse_p256_key("p256:AAAA").is_none());
+        assert!(parse_p256_key(&KEY.replace("p256:", "k256:")).is_none());
+    }
+
+    #[test]
+    fn a_private_section_round_trips_and_checks() {
+        let m = manifest(Some(section("ebchat", &[KEY], "Only your devices can read them.")), "private");
+        check_private(&m).expect("fine");
+        let back: AppManifest = serde_json::from_str(&serde_json::to_string(&m).unwrap()).unwrap();
+        assert_eq!(back, m);
+        assert_eq!(m.private.as_ref().unwrap().client.bundle_dir(), "private");
+    }
+
+    #[test]
+    fn a_manifest_without_private_parts_is_untouched() {
+        check_private(&manifest(None, "viewmodel")).expect("fine");
+        let text = serde_json::to_string(&manifest(None, "viewmodel")).unwrap();
+        assert!(!text.contains("private"), "{text}");
+    }
+
+    #[test]
+    fn bad_private_parts_are_refused() {
+        let bad = |p: Option<serde_json::Value>, mode: &str| check_private(&manifest(p, mode)).unwrap_err();
+        assert!(bad(None, "private").contains("needs a 'private' section"));
+        assert!(bad(Some(section("ebchat", &[KEY], "x")), "viewmodel").contains("exactly one"));
+        for host in ["", "-a", "a-", "A", "a.b", "share", "www", &"a".repeat(33)] {
+            assert!(bad(Some(section(host, &[KEY], "x")), "private").contains("host"), "{host}");
+        }
+        assert!(bad(Some(section("chat", &[], "x")), "private").contains("1–4 keys"));
+        assert!(bad(Some(section("chat", &[KEY, KEY], "x")), "private").contains("twice"));
+        assert!(bad(Some(section("chat", &["p256:AAAA"], "x")), "private").contains("not a P-256 key"));
+        assert!(bad(Some(section("chat", &[KEY], " ")), "private").contains("summary"));
+        assert!(bad(Some(section("chat", &[KEY], "a\nb")), "private").contains("summary"));
+        let mut s = section("chat", &[KEY], "x");
+        s["client"]["bundle"] = "../up".into();
+        assert!(bad(Some(s), "private").contains("bundle"));
+    }
 }

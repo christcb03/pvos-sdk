@@ -148,6 +148,14 @@ the app runs on the server, shown live):
   `show_picture`, and a picture as `pic_start`, `pic_piece` (≤ 512 KiB of
   bytes each, base64) and `pic_end`. A picture too large or of a type the
   app does not take is offered as a smaller JPEG copy made in the browser.
+  D389 adds a new message: `new_label` shows a button that sends `new`;
+  while `compose` is set the right side has a "To:" field of chips over
+  the composer, whose key is then `new`. The desktop keeps what is typed
+  there and filters the app's `options` itself (words in the label or
+  detail, or three or more digits of a number), so typing sends nothing;
+  a chip comes as `to_add` (`value`: an option's, or the text typed) and
+  goes as `to_remove`, `from` picks the account when `froms` has more than
+  one, and `compose_cancel` leaves. Send waits for the app's `ready`.
 - `live_view` — frames the app pushes (inline JPEG or PNG only), with the
   pointer, wheel, keys and paste sent back (D384, eBChat's Google
   sign-in). `{op, …}` on `action`: `start` once (the space it has, the

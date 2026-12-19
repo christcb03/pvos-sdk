@@ -442,6 +442,10 @@ pub struct AppInstalled {
     pub region: String,
     /// The pinned `integrity.ui_root`; `None` when no `ui/` was sent.
     pub ui_root: Option<String>,
+    /// PVOS D387: the pinned `integrity.private_root` of a private app.
+    pub private_root: Option<String>,
+    /// PVOS D387: the publisher key that signed its private client.
+    pub publisher_key: Option<String>,
     /// The live pvfsd's wire protocol, for the D63 install warning.
     pub pvfs_proto: u32,
 }
@@ -1166,6 +1170,22 @@ impl AppConn {
         ui: Option<Vec<pvos_proto::UiFile>>,
         take_over: bool,
     ) -> Result<AppInstalled> {
+        self.admin_install_app_with(app_id, pubkey_hex, manifest_json, ui, None, take_over)
+    }
+
+    /// PVOS D387: [`Self::admin_install_app`] for a private app — with its
+    /// signed client (the files of its bundle folder). A pvosd without
+    /// [`pvos_proto::OP_INSTALL_PRIVATE`] in [`Self::admin_daemon_ops`]
+    /// would drop it: check first.
+    pub fn admin_install_app_with(
+        &self,
+        app_id: &str,
+        pubkey_hex: &str,
+        manifest_json: String,
+        ui: Option<Vec<pvos_proto::UiFile>>,
+        private: Option<Vec<pvos_proto::UiFile>>,
+        take_over: bool,
+    ) -> Result<AppInstalled> {
         let (app_id, pubkey) = (app_id.to_string(), pubkey_hex.to_string());
         // Longer than a plain request: every imported file is an owner
         // signature, which in production is a companion round trip.
@@ -1176,12 +1196,15 @@ impl AppConn {
             manifest: manifest_json,
             ui,
             take_over,
+            private,
         })? {
             ServerMsg::AppInstalled {
                 app_id,
                 pubkey_hex,
                 region,
                 ui_root,
+                private_root,
+                publisher_key,
                 pvfs_proto,
                 ..
             } => Ok(AppInstalled {
@@ -1189,6 +1212,8 @@ impl AppConn {
                 pubkey_hex,
                 region,
                 ui_root,
+                private_root,
+                publisher_key,
                 pvfs_proto,
             }),
             other => Err(unexpected("AppInstalled", Some(other))),

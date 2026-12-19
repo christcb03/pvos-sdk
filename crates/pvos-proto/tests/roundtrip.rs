@@ -543,6 +543,7 @@ fn m2_admin_messages_roundtrip() {
             display_name: None,
             running: false,
             icon: None,
+            private_url: None,
         }],
         records: vec![AdminGrantInfo {
             record: GrantRecord::Revoke { grant: GrantId("g-1".into()), at: 5 },
@@ -564,12 +565,14 @@ fn d195_install_app_roundtrip_and_wire_shape() {
         manifest: "{}".into(),
         ui: Some(vec![UiFile { path: "assets/a.css".into(), bytes: vec![0, 1, 2, 255] }]),
         take_over: true,
+        private: Some(vec![UiFile { path: "index.html".into(), bytes: b"<p>".to_vec() }]),
     });
     let v = serde_json::to_value(&msg).unwrap();
     assert_eq!(v["type"], "admin_install_app");
     assert_eq!(v["type"], OP_INSTALL_APP, "the op name IS the wire tag");
     assert_eq!(v["ui"][0], json!({"path": "assets/a.css", "bytes": "AAEC/w=="}));
     assert_eq!(v["take_over"], true, "D204: a marked takeover says so on the wire");
+    assert_eq!(v["private"][0]["path"], "index.html", "D387: the private client rides the same frame");
     // No ui/ → the field is absent, and absent decodes as None.
     let bare = roundtrip(&ClientMsg::AdminInstallApp {
         req_id: 8,
@@ -578,9 +581,11 @@ fn d195_install_app_roundtrip_and_wire_shape() {
         manifest: "{}".into(),
         ui: None,
         take_over: false,
+        private: None,
     });
     let bare_v = serde_json::to_value(&bare).unwrap();
     assert!(bare_v.get("ui").is_none());
+    assert!(bare_v.get("private").is_none(), "D387: no private client, no field");
     // D204: no takeover → no field, so a pre-D204 pvosd reads it as before.
     assert!(bare_v.get("take_over").is_none());
     // …and a pre-D204 client's message (no field) decodes as "not a takeover".
@@ -601,6 +606,8 @@ fn d195_install_app_roundtrip_and_wire_shape() {
         pubkey_hex: "aa11".into(),
         region: "r1".into(),
         ui_root: Some("ab".repeat(32)),
+        private_root: None,
+        publisher_key: None,
         pvfs_proto: 15,
     });
     let old: ServerMsg =
@@ -800,6 +807,8 @@ fn viewmodel_roundtrips_and_pins_doc08_shape() {
         banner: String::new(),
         banner_bad: false,
         open: 3,
+        new_label: String::new(),
+        compose: None,
     };
     roundtrip(&chat);
     let v = serde_json::to_value(&chat).unwrap();
@@ -810,6 +819,46 @@ fn viewmodel_roundtrips_and_pins_doc08_shape() {
     assert!(v.get("banner").is_none(), "an empty banner is left out");
     let bare: Component = serde_json::from_value(json!({"type": "chat", "id": "c", "action": "a", "threads": []})).unwrap();
     assert!(matches!(bare, Component::Chat { ref routes, open: 0, .. } if routes.is_empty()), "every field but id, action and threads is optional");
+
+    // D389: a new message being written.
+    let composing = Component::Chat {
+        id: "chats".into(),
+        action: "chat".into(),
+        threads: vec![],
+        selected: String::new(),
+        title: "New message".into(),
+        note: String::new(),
+        bubbles: vec![],
+        more: false,
+        routes: vec![],
+        route: String::new(),
+        placeholder: "Google Voice message".into(),
+        attach: None,
+        banner: String::new(),
+        banner_bad: false,
+        open: 0,
+        new_label: "New message".into(),
+        compose: Some(Box::new(pvos_proto::ChatCompose {
+            to: vec![
+                pvos_proto::ChatChip { value: "+14045550100".into(), label: "Amy Example".into(), bad: false, note: String::new() },
+                pvos_proto::ChatChip { value: "alice".into(), label: "alice".into(), bad: true, note: "Not a phone number".into() },
+            ],
+            options: vec![pvos_proto::ChatOption { value: "+14045550100".into(), label: "Amy Example".into(), detail: "mobile · (404) 555-0100".into() }],
+            froms: vec![pvos_proto::ChatRoute { key: "l1".into(), label: "Google Voice · 5993".into() }],
+            from: "l1".into(),
+            note: "Not a phone number: alice".into(),
+            note_bad: true,
+            ready: false,
+            placeholder: "Name or phone number".into(),
+        })),
+    };
+    roundtrip(&composing);
+    let v = serde_json::to_value(&composing).unwrap();
+    assert_eq!(v["new_label"], json!("New message"));
+    assert_eq!(v["compose"]["to"][1]["bad"], json!(true));
+    assert!(v["compose"].get("ready").is_none() && v["compose"]["to"][0].get("bad").is_none(), "false flags are left out");
+    let empty: Component = serde_json::from_value(json!({"type": "chat", "id": "c", "action": "a", "threads": [], "compose": {}})).unwrap();
+    assert!(matches!(empty, Component::Chat { compose: Some(ref c), .. } if c.to.is_empty() && !c.ready), "every compose field is optional");
 
     // D384: `live_view` — a page run on the server, shown live.
     let live = Component::LiveView {
@@ -1194,6 +1243,27 @@ fn desktop_ws_frames_roundtrip() {
         label: "eBChat on iPhone".into(),
         pubkey: "02ab".into(),
         fingerprint: "ab12 cd34 ef56 7890".into(),
+        app_key: None,
+        private_setup: false,
+    });
+    // PVOS D387: a browser's setup from a private app's window.
+    let setup = ServerToDesktop::PairClaimed {
+        offer: "9e0e".into(),
+        label: "Sam's Mac".into(),
+        pubkey: "p256:BA".into(),
+        fingerprint: "ab12 cd34 ef56 7890".into(),
+        app_key: Some("mls:AAEC".into()),
+        private_setup: true,
+    };
+    roundtrip(&setup);
+    let v = serde_json::to_value(&setup).unwrap();
+    assert_eq!((v["app_key"].as_str(), v["private_setup"].as_bool()), (Some("mls:AAEC"), Some(true)));
+    roundtrip(&DesktopToServer::PrivateSetup {
+        token: "t".into(),
+        app: "demo".into(),
+        name: "Sam's Mac".into(),
+        pubkey: "p256:BA".into(),
+        app_key: Some("mls:AAEC".into()),
     });
     let ended = ServerToDesktop::PairEnded { offer: "9e0d".into(), outcome: "declined".into(), grant_id: String::new(), message: String::new() };
     roundtrip(&ended);
@@ -1227,6 +1297,7 @@ fn desktop_ws_frames_roundtrip() {
         pubkey: "02ab".into(),
         operations: vec!["ebchat.device.send".into()],
         expires_ms: 9,
+        app_key: None,
     });
     roundtrip(&ServerToDesktop::DeviceAdded {
         grant_id: "dev-1".into(),
@@ -1616,6 +1687,7 @@ fn bridge_frames_roundtrip() {
         running: true,
         // PVOS D209: the icon route, when the manifest declares one.
         icon: Some("/apps/mediaforest/icon".into()),
+        private_url: None,
     };
     roundtrip(&info);
     let v = serde_json::to_value(&info).unwrap();

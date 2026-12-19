@@ -33,17 +33,17 @@ pub use control::{
     auth_digest, AdminAppInfo, AdminGrantInfo, ApiMethodInfo, ApiTokenInfo, CapChange, Caller, ClientMsg,
     Context, DeviceGrantInfo, InviteInfo,
     MemberInfo, ReleaseInfo, ServerMsg, SessionInfo, UiFile, UiPhase, ADMIN_APP_ID, API_VERSION,
-    MAX_UI_BUNDLE_BYTES, OP_INSTALL_APP, OP_RELEASE, OP_SERVER_SETTINGS,
+    MAX_UI_BUNDLE_BYTES, OP_INSTALL_APP, OP_INSTALL_PRIVATE, OP_RELEASE, OP_SERVER_SETTINGS,
 };
 pub use desktop::{BridgeOp, DesktopAction, DesktopToServer, DeviceAppInfo, JobGrantInfo, RelayOutcome, ServerToDesktop};
 pub use grant::{Depth, Grant, GrantId, GrantRecord, Issuer, Subject};
 pub use manifest::{
-    ApiMethod, AppManifest, CapRequest, Integrity, Residency, Runtime, ScopeHint, ServiceDecl,
-    ServiceRef, Tier, UiSurface,
+    ApiMethod, AppManifest, CapRequest, Integrity, PrivateClient, PrivateRelay, PrivateSection, Residency,
+    Runtime, ScopeHint, ServiceDecl, ServiceRef, Tier, UiSurface,
 };
 pub use share::{CreateShare, CreatedShare, ShareKind, ShareState, ShareSummary, SharedNode};
 pub use viewmodel::{
-    AlertLevel, Card, ChatAttach, ChatBubble, ChatRoute, ChatThread, Component, DiagramChip,
+    AlertLevel, Card, ChatAttach, ChatBubble, ChatChip, ChatCompose, ChatOption, ChatRoute, ChatThread, Component, DiagramChip,
     DiagramCluster, DiagramEdge, DiagramNode, FileCommand, FileCrumb, FileEntry, FilePlace, RowButton,
     ViewModel,
 };
