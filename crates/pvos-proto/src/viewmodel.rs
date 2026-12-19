@@ -359,7 +359,8 @@ pub enum Component {
     /// `show_picture`, `pic_start`, `pic_piece`, `pic_end`; PVOS
     /// docs/milestones/D383-chat-component.md §2; D389 adds `new`,
     /// `to_add`, `to_remove`, `from`, `compose_cancel`, and `send` and
-    /// `pic_start` with key `new`). Text is drawn as text;
+    /// `pic_start` with key `new`; D390 adds `react {key, id, emoji}`).
+    /// Text is drawn as text;
     /// a bubble's `image` follows `Image`'s same-origin rule. pvosd does
     /// not interpret this; only the desktop draws it.
     Chat {
@@ -408,6 +409,11 @@ pub enum Component {
         /// Boxed: it would make every component as large as itself.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         compose: Option<Box<ChatCompose>>,
+        /// D390: reactions offered here. Absent: no reaction row anywhere
+        /// in this chat (a bubble also needs its own `react`). Boxed like
+        /// `compose`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        react: Option<Box<ChatReact>>,
     },
     /// PVOS D384 — a picture that changes, with the pointer, wheel, keys
     /// and paste sent back: a page the app runs on the server, shown live
@@ -519,6 +525,31 @@ pub struct ChatBubble {
     /// The emoji on it, each once, with a count when several chose it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reactions: Vec<String>,
+    /// D390: this bubble takes a reaction (the chat's `react` row, `react`
+    /// event). Default deny: without it no row is offered for it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub react: bool,
+    /// D390: the picture's file name, for Download ("IMG_2041.jpg").
+    /// Empty: "Picture" with the type's extension.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub picture_name: String,
+}
+
+/// D390: the reactions a [`Component::Chat`] offers. The desktop draws the
+/// row in its bubble menu (right-click, long-press, the context-menu key)
+/// and in its picture viewer, and sends `react {key, id, emoji}` with one
+/// of `quick`, or with one emoji typed after **+** when `any` is set.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, Default)]
+pub struct ChatReact {
+    /// The quick row ("❤️", "👍", …).
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub quick: Vec<String>,
+    /// A **+** after the row: any one emoji.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub any: bool,
+    /// A line under the row ("Sent as a text").
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub note: String,
 }
 
 /// Where a [`Component::Chat`] message can go ("Google Voice ·0100").

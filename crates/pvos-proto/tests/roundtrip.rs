@@ -780,6 +780,8 @@ fn viewmodel_roundtrips_and_pins_doc08_shape() {
                 pending: false,
                 other: false,
                 reactions: vec!["👍 2".into()],
+                react: true,
+                picture_name: String::new(),
             },
             pvos_proto::ChatBubble {
                 id: "o:dsk-1".into(),
@@ -797,6 +799,8 @@ fn viewmodel_roundtrips_and_pins_doc08_shape() {
                 pending: false,
                 other: false,
                 reactions: vec![],
+                react: false,
+                picture_name: "IMG_2041.png".into(),
             },
         ],
         more: true,
@@ -809,6 +813,11 @@ fn viewmodel_roundtrips_and_pins_doc08_shape() {
         open: 3,
         new_label: String::new(),
         compose: None,
+        react: Some(Box::new(pvos_proto::ChatReact {
+            quick: vec!["❤️".into(), "👍".into()],
+            any: true,
+            note: "Sent as a text".into(),
+        })),
     };
     roundtrip(&chat);
     let v = serde_json::to_value(&chat).unwrap();
@@ -819,6 +828,16 @@ fn viewmodel_roundtrips_and_pins_doc08_shape() {
     assert!(v.get("banner").is_none(), "an empty banner is left out");
     let bare: Component = serde_json::from_value(json!({"type": "chat", "id": "c", "action": "a", "threads": []})).unwrap();
     assert!(matches!(bare, Component::Chat { ref routes, open: 0, .. } if routes.is_empty()), "every field but id, action and threads is optional");
+    // D390: reactions and Download's name.
+    assert_eq!(v["react"]["quick"][1], json!("👍"));
+    assert_eq!(v["react"]["any"], json!(true));
+    assert_eq!(v["bubbles"][0]["react"], json!(true));
+    assert!(v["bubbles"][1].get("react").is_none(), "a bubble without react leaves it out");
+    assert_eq!(v["bubbles"][1]["picture_name"], json!("IMG_2041.png"));
+    assert!(v["bubbles"][0].get("picture_name").is_none(), "an empty name is left out");
+    assert!(matches!(bare, Component::Chat { react: None, .. }), "no react: no reactions offered");
+    let some: Component = serde_json::from_value(json!({"type": "chat", "id": "c", "action": "a", "threads": [], "react": {}})).unwrap();
+    assert!(matches!(some, Component::Chat { react: Some(ref r), .. } if r.quick.is_empty() && !r.any), "every react field is optional");
 
     // D389: a new message being written.
     let composing = Component::Chat {
@@ -851,6 +870,7 @@ fn viewmodel_roundtrips_and_pins_doc08_shape() {
             ready: false,
             placeholder: "Name or phone number".into(),
         })),
+        react: None,
     };
     roundtrip(&composing);
     let v = serde_json::to_value(&composing).unwrap();

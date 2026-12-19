@@ -43,7 +43,7 @@ pub use manifest::{
 };
 pub use share::{CreateShare, CreatedShare, ShareKind, ShareState, ShareSummary, SharedNode};
 pub use viewmodel::{
-    AlertLevel, Card, ChatAttach, ChatBubble, ChatChip, ChatCompose, ChatOption, ChatRoute, ChatThread, Component, DiagramChip,
+    AlertLevel, Card, ChatAttach, ChatBubble, ChatChip, ChatCompose, ChatOption, ChatReact, ChatRoute, ChatThread, Component, DiagramChip,
     DiagramCluster, DiagramEdge, DiagramNode, FileCommand, FileCrumb, FileEntry, FilePlace, RowButton,
     ViewModel,
 };

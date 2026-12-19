@@ -156,6 +156,15 @@ the app runs on the server, shown live):
   a chip comes as `to_add` (`value`: an option's, or the text typed) and
   goes as `to_remove`, `from` picks the account when `froms` has more than
   one, and `compose_cancel` leaves. Send waits for the app's `ready`.
+  D390 adds a bubble menu and a picture viewer. Right-click, a touch
+  long-press or Shift+F10 on a bubble opens a menu: the app's reaction
+  row when the chat has `react` and the bubble its own `react` (default
+  deny), sending `react {key, id, emoji}` with one of `react.quick` or one
+  emoji typed after **+** (`react.any`); View full size and Download on a
+  picture (Show first on one not loaded, then it goes on by itself); Copy
+  on text. Double-click a picture for the viewer: fitted to the page, a
+  click for actual size. Download saves the picture already in the view
+  under `picture_name`, made in the browser; nothing is fetched.
 - `live_view` — frames the app pushes (inline JPEG or PNG only), with the
   pointer, wheel, keys and paste sent back (D384, eBChat's Google
   sign-in). `{op, …}` on `action`: `start` once (the space it has, the

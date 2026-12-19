@@ -770,7 +770,7 @@ dependencies = [
 
 [[package]]
 name = "pvfs-client-core"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "blake3",
  "hex",
@@ -783,7 +783,7 @@ dependencies = [
 
 [[package]]
 name = "pvfs-crypto"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "bip32",
  "bip39",
@@ -800,7 +800,7 @@ dependencies = [
 
 [[package]]
 name = "pvfs-log"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "blake3",
  "nix",
@@ -817,7 +817,7 @@ dependencies = [
 
 [[package]]
 name = "pvfs-proto"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "hex",
  "pvfs-crypto",
@@ -827,7 +827,7 @@ dependencies = [
 
 [[package]]
 name = "pvos-app-greeter"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "pvos-proto",
  "pvos-sdk",
@@ -836,7 +836,7 @@ dependencies = [
 
 [[package]]
 name = "pvos-devkit"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "hex",
  "libc",
@@ -848,7 +848,7 @@ dependencies = [
 
 [[package]]
 name = "pvos-proto"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64",
  "serde",
@@ -858,7 +858,7 @@ dependencies = [
 
 [[package]]
 name = "pvos-sdk"
-version = "0.1.7"
+version = "0.1.8"
 dependencies = [
  "base64",
  "hex",
@@ -1201,9 +1201,9 @@ dependencies = [
 
 [[package]]
 name = "smallvec"
-version = "1.16.6"
+version = "1.16.7"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3244542535d5de959d90ec55d1b5ff0fd2bb7b1310223907d5f11932847f7b59"
+checksum = "a45c9b37f353e2af7d6d19bee9af91fb0c46dec0cdf92fa014e882ee916cb56b"
 
 [[package]]
 name = "spki"
