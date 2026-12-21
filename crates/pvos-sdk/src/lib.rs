@@ -566,6 +566,7 @@ fn reader_loop(mut stream: UnixStream, inner: Arc<Inner>) {
             ServerMsg::Context { req_id, .. }
             | ServerMsg::Ack { req_id }
             | ServerMsg::Capabilities { req_id, .. }
+            | ServerMsg::AppDevices { req_id, .. }
             | ServerMsg::Services { req_id, .. }
             | ServerMsg::CallResult { req_id, .. }
             | ServerMsg::Granted { req_id, .. }
@@ -755,6 +756,17 @@ impl AppConn {
         match self.request(|req_id| ClientMsg::ListCapabilities { req_id })? {
             ServerMsg::Capabilities { capabilities, .. } => Ok(capabilities),
             other => Err(unexpected("Capabilities", Some(other))),
+        }
+    }
+
+    /// PVOS D392: this app's own device grants that may still call (not
+    /// revoked, not expired), by grant ID (a call's `Caller::device`) and
+    /// member. An app that keeps something per device (a push
+    /// registration, say) asks this to learn which devices are gone.
+    pub fn app_devices(&self) -> Result<Vec<pvos_proto::AppDevice>> {
+        match self.request(|req_id| ClientMsg::AppDeviceList { req_id })? {
+            ServerMsg::AppDevices { devices, .. } => Ok(devices),
+            other => Err(unexpected("AppDevices", Some(other))),
         }
     }
 

@@ -167,11 +167,13 @@ revoked.
     replaced whole. It answers `locked` until the person has unlocked
     their data in this session; say so in your UI and keep nothing for
     them elsewhere. Data that is shared (a library, a share link) does
-    not go here. Background work (D336 part 3): a person may allow your
-    app to work on what it keeps for them while they are away (their
-    Settings → Background work); `conn.person_store_jobs()` gives one
+    not go here. Background work (D336 part 3, D391): declare
+    `"background_work": {"reason": "…"}` in your manifest and each person
+    who installs your app from Apps allows it in that step, with their own
+    key; removing the app stops it. `conn.person_store_jobs()` gives one
     job actor per person who did, for `person_store_get`/`put` from a
-    scheduled job. Ask nobody to allow it unless a job needs it.
+    scheduled job. Declare it only if a job needs it: the install sheet
+    says the reason to everyone.
 
 - **An app's API** (D290, D363). `api` on the service declaration names
   the methods automation may call: Home Assistant, a script, cron, through

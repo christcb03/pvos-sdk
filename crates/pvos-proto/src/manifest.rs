@@ -196,6 +196,13 @@ pub struct AppManifest {
     /// {actor, app_action}` about its own names only.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub member_actions: Vec<MemberAction>,
+    /// PVOS D391 — the app asks to work on each person's data while they are
+    /// away (a D336 job grant). Nobody is signed up by the install: each
+    /// person allows it with their own key when they install the app for
+    /// themselves (Apps → Install). Needs `pvos.store` among the services
+    /// the app consumes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_work: Option<BackgroundWork>,
     /// D63: minimum daemon protocol versions this app needs. pvosd checks
     /// them at launch and refuses (with a clear message, not a panic) when
     /// the live daemon is below the floor. Absent/zero = no floor beyond
@@ -329,6 +336,34 @@ pub fn check_private(m: &AppManifest) -> Result<(), String> {
     let summary = p.summary.trim();
     if summary.is_empty() || p.summary.chars().count() > 200 || p.summary.contains(['\n', '\r']) {
         return Err("private.summary: one line of 1–200 characters".into());
+    }
+    Ok(())
+}
+
+/// PVOS D391 — a manifest's `background_work`: why the app works while the
+/// person is away. It finishes the sentence "<app> asks to work while you're
+/// away: …".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BackgroundWork {
+    /// One line, 1–120 characters.
+    pub reason: String,
+}
+
+/// PVOS D391 — refuse a bad `background_work`, with the reason: one line of
+/// 1–120 characters, and only for an app that consumes `pvos.store` (a job
+/// grant opens the app's store for one person and nothing else).
+pub fn check_background_work(m: &AppManifest) -> Result<(), String> {
+    let Some(b) = &m.background_work else { return Ok(()) };
+    let reason = b.reason.trim();
+    if reason.is_empty() || b.reason.chars().count() > 120 || b.reason.contains(['\n', '\r']) {
+        return Err("background_work.reason: one line of 1–120 characters".into());
+    }
+    if !m.services_consumed.iter().any(|s| s.name == "pvos.store") {
+        return Err(
+            "background_work needs pvos.store among services_consumed: the work it allows is on what the app keeps \
+             for each person there"
+                .into(),
+        );
     }
     Ok(())
 }

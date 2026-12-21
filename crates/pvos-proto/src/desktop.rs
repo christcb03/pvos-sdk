@@ -119,6 +119,23 @@ pub enum DesktopToServer {
     /// D336 part 3: a passkey page's signatures for `JobCertRequest`, built
     /// by the page from the request's fields at the time `at` it chose.
     JobCert { at: u64, sigs: Vec<String> },
+    /// PVOS D391: a companion member's page asks to unlock their app data
+    /// through their companion (the `data_key` relay), when it is not
+    /// attached to the box. Answered with the relay, then `DataUnlocked`;
+    /// `DataUnlocked` at once if it already is; nothing when there is nothing
+    /// to unlock (a passkey member, no personal forest). A refusal is
+    /// `Error { code: "data_key" }`.
+    DataUnlock { token: String },
+    /// PVOS D391: this session's person installs `app` for themselves (it
+    /// must be shared with them). An app that asks for background work gets
+    /// its grant in this step, signed by their own key: the companion's
+    /// `job_cert` relay, or `JobCertRequest` to a passkey page that has just
+    /// tapped (and answered any data key request first). Answered with
+    /// `AppInstalled`; a refusal is `Error { code: "app_install" }`.
+    AppInstall { token: String, app: String },
+    /// PVOS D391: this session's person takes `app` off their desktop; its
+    /// background work ends in the same step (their key signs the end).
+    AppRemove { token: String, app: String },
     /// PVOS D377: this session's person's own device grants, and the apps
     /// they may add one for — answered with `Devices`.
     DeviceList { token: String },
@@ -205,6 +222,15 @@ pub enum RelayOutcome {
     /// D193: a confirmed delete or grant — the owner key over pvos-core
     /// `confirm_digest`.
     Confirmed { pubkey: String, sig: String },
+    /// D391: the `data_key` relay's answer — the phrase's encryption key, the
+    /// owner key's signature over pvos-core `data_key_answer_digest` naming
+    /// it, and (when a wrap was sent) that wrap's content key. Hex all.
+    DataKey {
+        encryption_pubkey: String,
+        sig: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        content_key: Option<String>,
+    },
 }
 
 /// D193: a personal forest's genesis as a companion returns it: the person's
@@ -897,6 +923,9 @@ pub enum ServerToDesktop {
     },
     /// D336: this session's app data is unlocked.
     DataUnlocked,
+    /// PVOS D391: `app` is now installed (or removed) for this person. Each
+    /// of their desktops also gets a fresh `State`.
+    AppInstalled { app: String, installed: bool },
     /// D336 part 3: the apps that keep data for this person (`pvos.store`),
     /// and which of them may work on it while they are away.
     JobGrants { apps: Vec<JobGrantInfo> },

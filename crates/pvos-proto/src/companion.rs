@@ -40,8 +40,8 @@ pub fn verify_code(digest: &[u8; 32]) -> String {
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 pub struct RelayPayload {
     /// `"sign_in"`, `"user_action"`, (D193) `"session_cert"`,
-    /// `"personal_genesis"`, `"confirm"`, or (D336) `"job_cert"`,
-    /// `"job_revoke"`.
+    /// `"personal_genesis"`, `"confirm"`, (D336) `"job_cert"`,
+    /// `"job_revoke"`, or (D391) `"data_key"`.
     pub kind: String,
     /// The paired server's pubkey (hex) — selects the pairing to verify with.
     pub server_pubkey: String,
@@ -65,6 +65,31 @@ pub struct RelayPayload {
     /// stopped — the companion builds the events and writes the prompt.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub job: Option<JobGrantFields>,
+    /// D391: open the member's app-data key for their session through the
+    /// page — no SSH tunnel to the box.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub data_key: Option<DataKeyFields>,
+}
+
+/// D391: the member's data-key record's one wrap, for their companion to open
+/// (only a wrap to its own encryption key, for a forest its owner key bound
+/// on this site). No wrap (all four empty): only the encryption key is
+/// asked for, to seal a first data key to. Mirror of PVFS's.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DataKeyFields {
+    pub member: String,
+    pub rp_id: String,
+    pub forest_id: String,
+    pub root_node_id: String,
+    pub binding_sig: String,
+    #[serde(default)]
+    pub recipient: String,
+    #[serde(default)]
+    pub ephemeral_pubkey: String,
+    #[serde(default)]
+    pub nonce: String,
+    #[serde(default)]
+    pub wrapped_key: String,
 }
 
 /// D336: a job grant to make (`job_cert`: the job key a member of the

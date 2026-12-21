@@ -78,6 +78,10 @@ pub enum ClientMsg {
     // ── §4.2 capabilities (M2) ──────────────────────────────────────────
     /// This app's currently-effective capabilities (live, not attach-time).
     ListCapabilities { req_id: u64 },
+    /// PVOS D392: this app's own device grants that may still call (not
+    /// revoked, not expired), whoever paired them. Any app may ask; it
+    /// learns nothing of other apps' devices. → `AppDevices`.
+    AppDeviceList { req_id: u64 },
     /// Pre-flight a delegation the app is about to author (doc 02 §3/§6):
     /// `pvosd` checks attenuation + the caller's depth budget. On `Ack`, the
     /// app signs + appends the record into its own `/apps/<id>/grants` via
@@ -451,6 +455,7 @@ impl ClientMsg {
             ClientMsg::Auth { .. } => "auth",
             ClientMsg::GetContext { .. } => "get_context",
             ClientMsg::ListCapabilities { .. } => "list_capabilities",
+            ClientMsg::AppDeviceList { .. } => "app_device_list",
             ClientMsg::ValidateDelegation { .. } => "validate_delegation",
             ClientMsg::NotifyGrantsChanged { .. } => "notify_grants_changed",
             ClientMsg::PublishService { .. } => "publish_service",
@@ -550,6 +555,11 @@ pub enum ServerMsg {
     Capabilities {
         req_id: u64,
         capabilities: Vec<Capability>,
+    },
+    /// PVOS D392: the reply to `AppDeviceList`.
+    AppDevices {
+        req_id: u64,
+        devices: Vec<AppDevice>,
     },
     Services {
         req_id: u64,
@@ -840,6 +850,15 @@ pub struct DeviceGrantInfo {
     pub created_by: String,
 }
 
+/// PVOS D392: one of an app's live device grants, as the app may know it:
+/// the grant's ID (a call's `Caller::device`) and the member it is for. No
+/// name, key or operations.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppDevice {
+    pub id: String,
+    pub person: String,
+}
+
 /// PVOS D374: who is behind a call an app receives, when PVOS knows. Today
 /// only a device grant's call carries one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -982,6 +1001,18 @@ pub struct AdminAppInfo {
     /// for an app that is not private.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub private_url: Option<String>,
+    /// PVOS D391: the manifest's `background_work.reason` — the app asks to
+    /// work on each person's data while they are away. `None`: it does not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_reason: Option<String>,
+    /// PVOS D391: for a desktop's own person, whether they installed the app
+    /// (Apps → Install). `None` where nobody's view is meant (the CLI's list).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub installed: Option<bool>,
+    /// PVOS D391: for a desktop's own person, since when the app may work on
+    /// their data while they are away. `None`: it may not.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background_since_ms: Option<u64>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

@@ -308,6 +308,11 @@ fn frame_rejects_oversize() {
 #[test]
 fn m2_capability_messages_roundtrip() {
     roundtrip(&ClientMsg::ListCapabilities { req_id: 1 });
+    roundtrip(&ClientMsg::AppDeviceList { req_id: 1 });
+    roundtrip(&ServerMsg::AppDevices {
+        req_id: 1,
+        devices: vec![pvos_proto::AppDevice { id: "dev-1".into(), person: "alice".into() }],
+    });
     roundtrip(&ClientMsg::ValidateDelegation {
         req_id: 2,
         capability: storage_cap(),
@@ -450,6 +455,38 @@ fn m2_scheduler_job_shapes() {
     assert!(v.get("id").is_none(), "unassigned id stays off the wire");
 }
 
+// PVOS D391 — background work: the manifest field and its checks.
+#[test]
+fn d391_background_work_in_the_manifest() {
+    use pvos_proto::manifest::check_background_work;
+    let with = |bw: serde_json::Value, store: bool| -> AppManifest {
+        let consumed = if store { json!([{"name": "pvos.store", "version": "^1"}]) } else { json!([]) };
+        serde_json::from_value(json!({
+            "id": "ai.ebabel.chat", "version": "0.1.0", "api_version": 1, "display_name": "eBChat",
+            "tier": "user", "residency": "integrated", "runtime": {"kind": "native", "entrypoint": "./chat"},
+            "services_consumed": consumed, "background_work": bw,
+        }))
+        .unwrap()
+    };
+    let m = with(json!({"reason": "to receive your messages while you're away"}), true);
+    assert_eq!(m.background_work.as_ref().unwrap().reason, "to receive your messages while you're away");
+    roundtrip(&m);
+    assert!(check_background_work(&m).is_ok());
+    let old: AppManifest = serde_json::from_value(json!({
+        "id": "com.example.old", "version": "1.0.0", "api_version": 1, "display_name": "Old",
+        "tier": "user", "residency": "integrated", "runtime": {"kind": "native", "entrypoint": "./old"},
+    }))
+    .unwrap();
+    assert!(old.background_work.is_none(), "a manifest from before D391 asks for none");
+    assert!(check_background_work(&old).is_ok());
+    assert!(serde_json::to_value(&old).unwrap().get("background_work").is_none(), "absent stays absent");
+    for bad in ["", "  ", "two\nlines", &"x".repeat(121)] {
+        assert!(check_background_work(&with(json!({"reason": bad}), true)).is_err(), "{bad:?} must be refused");
+    }
+    let no_store = check_background_work(&with(json!({"reason": "to sync"}), false)).unwrap_err();
+    assert!(no_store.contains("pvos.store"), "{no_store}");
+}
+
 // PVOS D259 — member actions: the manifest field, its checks, the op.
 #[test]
 fn d259_member_actions_in_the_manifest_and_on_the_wire() {
@@ -544,6 +581,9 @@ fn m2_admin_messages_roundtrip() {
             running: false,
             icon: None,
             private_url: None,
+            background_reason: None,
+            installed: None,
+            background_since_ms: None,
         }],
         records: vec![AdminGrantInfo {
             record: GrantRecord::Revoke { grant: GrantId("g-1".into()), at: 5 },
@@ -1206,6 +1246,24 @@ fn desktop_ws_frames_roundtrip() {
     };
     roundtrip(&req);
     assert!(!serde_json::to_string(&req).unwrap().contains("\"node_id\""), "a revoke names no node");
+    // PVOS D391: a person installs (or removes) an app for themselves; the
+    // companion's answer to the data_key relay.
+    roundtrip(&DesktopToServer::AppInstall { token: "t".into(), app: "media".into() });
+    roundtrip(&DesktopToServer::AppRemove { token: "t".into(), app: "media".into() });
+    roundtrip(&DesktopToServer::DataUnlock { token: "t".into() });
+    roundtrip(&ServerToDesktop::AppInstalled { app: "media".into(), installed: true });
+    assert_eq!(
+        serde_json::to_value(DesktopToServer::AppInstall { token: "t".into(), app: "m".into() }).unwrap(),
+        json!({"type": "app_install", "token": "t", "app": "m"})
+    );
+    let opened: pvos_proto::RelayOutcome = serde_json::from_value(
+        json!({"outcome": "data_key", "encryption_pubkey": "02ab", "sig": "cd", "content_key": null}),
+    )
+    .unwrap();
+    assert_eq!(
+        opened,
+        pvos_proto::RelayOutcome::DataKey { encryption_pubkey: "02ab".into(), sig: "cd".into(), content_key: None }
+    );
     // PVOS D377: a member's own devices — the list, adding (the page signs
     // what it is asked), the result, ending one.
     roundtrip(&DesktopToServer::DeviceList { token: "t".into() });
@@ -1708,6 +1766,10 @@ fn bridge_frames_roundtrip() {
         // PVOS D209: the icon route, when the manifest declares one.
         icon: Some("/apps/mediaforest/icon".into()),
         private_url: None,
+        // PVOS D391: what it asks for, and this person's install and grant.
+        background_reason: Some("to keep scanning while you're away".into()),
+        installed: Some(true),
+        background_since_ms: Some(1_700_000_000_000),
     };
     roundtrip(&info);
     let v = serde_json::to_value(&info).unwrap();

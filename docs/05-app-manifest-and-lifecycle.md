@@ -72,6 +72,10 @@ A signed JSON document stored at `/apps/<id>/manifest`. It is the app's contract
     { "name": "acknowledge", "description": "Acknowledge an alert" }
   ],
 
+  "background_work": {              // D391: asks to work on each person's data while they are away
+    "reason": "to receive your messages while you're away"
+  },
+
   "runtime": { "kind": "native", "entrypoint": "./hello" },  // native process now; wasm later
   "integrity": { "sig": "<signature over manifest+code>" }
 }
@@ -82,6 +86,7 @@ Notes:
 - **`tier: system`** apps are owner-gated and may request privileged capabilities and the right to replace built-in services (doc 07).
 - **`services_consumed`** version constraints drive the negotiated-upgrade binding (doc 06, doc 00 §6).
 - **`member_actions`** (D259) are checked at install (names `a-z 0-9 _ - .`, 1–32 characters, starting with a letter; at most 32; descriptions 1–120 characters). A grant names the app and the action and lives in the member's signed pairing record; `pvos.actors` answers it only for the app that declares it.
+- **`background_work`** (D391) says the app needs a D336 job grant from each person who uses it, and why (one line, 1–120 characters; the app must consume `pvos.store`). `pvos install` shows the reason and grants nobody anything: each person allows it with their own key when they install the app from **Apps** on their desktop (their companion asks, or one passkey tap), and removing the app ends it. There is no other place to allow it. An installed app that gains `background_work` in an update asks again at its next open.
 - **`integrity.sig`** ties manifest to code; the public store additionally requires open-source, inspectable code (doc 00 §10).
 
 > **Shipped (M3.7):** `integrity` also carries **`ui_root`** — the content

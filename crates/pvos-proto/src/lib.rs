@@ -27,10 +27,10 @@ pub use behavior::{
 pub use capability::{CapKind, Capability, ProviderId, Rights, Scope, ServiceSel};
 pub use companion::{
     verify_code, AgentRequest, AgentResponse, ApprovalContext, ConfirmFields, GenesisFields, LoginFields,
-    JobGrantFields, PairingInfo, RelayPayload, SessionCertFields, AGENT_API_VERSION, RELAY_DOMAIN,
+    DataKeyFields, JobGrantFields, PairingInfo, RelayPayload, SessionCertFields, AGENT_API_VERSION, RELAY_DOMAIN,
 };
 pub use control::{
-    auth_digest, AdminAppInfo, AdminGrantInfo, ApiMethodInfo, ApiTokenInfo, CapChange, Caller, ClientMsg,
+    auth_digest, AdminAppInfo, AdminGrantInfo, ApiMethodInfo, ApiTokenInfo, AppDevice, CapChange, Caller, ClientMsg,
     Context, DeviceGrantInfo, InviteInfo,
     MemberInfo, ReleaseInfo, ServerMsg, SessionInfo, UiFile, UiPhase, ADMIN_APP_ID, API_VERSION,
     MAX_UI_BUNDLE_BYTES, OP_INSTALL_APP, OP_INSTALL_PRIVATE, OP_RELEASE, OP_SERVER_SETTINGS,

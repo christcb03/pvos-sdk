@@ -67,6 +67,7 @@ Request/response unless marked **(push)**. *(as built: see above — several mes
 
 ### 4.2 Capabilities
 - `ListCapabilities → [Capability]` — this app's currently-effective capabilities.
+- `AppDeviceList → AppDevices { devices: [{ id, person }] }` *(PVOS D392; SDK `AppConn::app_devices`)* — this app's own device grants that may still call (not revoked, not expired), whoever paired them: the grant ID a device's call carries as `Caller::device`, and the member it is for. No name, key or operations, and nothing of other apps' devices; no grant needed. An app that keeps something per device (a push registration) asks it to learn which devices are gone.
 - `RequestCapability { capability } → Granted { grant_id } | Denied { reason }` — the JIT consent path (owner-gated for privileged kinds, doc 00 §4.4).
 - `Delegate { subject, capability, depth?, expiry? } → GrantId | Denied { reason }` *(as built: see above)* — issue a **narrowed** capability to another app (doc 00 §4.6). `pvosd` validates attenuation (`covers`) + the caller's re-delegation depth, then performs the **member-signed write into the caller's own `/apps/<id>/grants`** region (the caller signs; doc 02 §2.1). `RevokeGrant { grant_id }` revokes one the caller issued.
 - **(push)** `CapabilityChanged { granted | revoked, capability }` — the broker recomputed effectiveness (doc 02 §4).
