@@ -50,13 +50,15 @@ impl Member {
     }
 }
 
-/// An app to install: its binary and manifest, its `ui/` if it has one, and the
-/// sidecars its manifest names (`runtime.sidecars`).
+/// An app to install: its binary and manifest, its `ui/` if it has one, its
+/// `private/` client if it has one (D405), and the sidecars its manifest
+/// names (`runtime.sidecars`).
 #[derive(Clone, Debug)]
 pub struct App {
     binary: PathBuf,
     manifest: PathBuf,
     ui: Option<PathBuf>,
+    private: Option<PathBuf>,
     sidecars: Vec<PathBuf>,
 }
 
@@ -68,11 +70,19 @@ pub struct RealCompanion {
 }
 
 impl App {
-    /// A `ui/` folder beside the manifest is picked up by itself.
+    /// A `ui/` folder beside the manifest is picked up by itself, and so is
+    /// a `private/` client folder (D405).
     pub fn new(binary: impl AsRef<Path>, manifest: impl AsRef<Path>) -> App {
         let manifest = manifest.as_ref().to_path_buf();
         let ui = manifest.parent().map(|d| d.join("ui")).filter(|d| d.is_dir());
-        App { binary: binary.as_ref().to_path_buf(), manifest, ui, sidecars: Vec::new() }
+        let private = manifest.parent().map(|d| d.join("private")).filter(|d| d.is_dir());
+        App { binary: binary.as_ref().to_path_buf(), manifest, ui, private, sidecars: Vec::new() }
+    }
+
+    /// Use this `private/` client folder.
+    pub fn with_private(mut self, private: impl AsRef<Path>) -> App {
+        self.private = Some(private.as_ref().to_path_buf());
+        self
     }
 
     /// Use this `ui/` folder.
@@ -102,7 +112,17 @@ impl Instance {
 
     /// [`Instance::start`], with the owner paired under this member name.
     pub fn start_with_owner(name: &str) -> Result<Instance> {
-        let mut instance = Instance::boot_in(Kit::find()?, tempfile::tempdir()?, None)?;
+        let mut instance = Instance::boot_in(Kit::find()?, tempfile::tempdir()?, None, None)?;
+        instance.owner = Some(instance.add_member(name)?);
+        Ok(instance)
+    }
+
+    /// [`Instance::start_with_owner`], at a domain: the desktop is allowed at
+    /// `https://<domain>` and private clients (D387) at `https://<app>.<domain>`.
+    /// The test runs the TLS proxy in front of [`Instance::http_addr`], which
+    /// passes the `Host` header on, and points its browser's names at it.
+    pub fn start_at_domain(name: &str, domain: &str) -> Result<Instance> {
+        let mut instance = Instance::boot_in(Kit::find()?, tempfile::tempdir()?, None, Some(domain))?;
         instance.owner = Some(instance.add_member(name)?);
         Ok(instance)
     }
@@ -113,12 +133,12 @@ impl Instance {
         let kit = Kit::find()?;
         let dir = tempfile::tempdir()?;
         let companion = start_real_companion(&kit, dir.path())?;
-        let mut instance = Instance::boot_in(kit, dir, Some(&companion))?;
+        let mut instance = Instance::boot_in(kit, dir, Some(&companion), None)?;
         instance.children.insert(0, companion.child);
         Ok((instance, RealCompanion { socket: companion.socket, web_addr: companion.web_addr }))
     }
 
-    fn boot_in(kit: Kit, dir: TempDir, companion: Option<&StartedCompanion>) -> Result<Instance> {
+    fn boot_in(kit: Kit, dir: TempDir, companion: Option<&StartedCompanion>, domain: Option<&str>) -> Result<Instance> {
         crate::kit::refuse_root()?;
         let root = dir.path().to_path_buf();
         let mount = root.join("pvos-system");
@@ -180,6 +200,9 @@ impl Instance {
                 .arg("--companion-socket")
                 .arg(&c.socket)
                 .env("PVOS_COMPANION_WEB", format!("http://{}", c.web_addr));
+        }
+        if let Some(d) = domain {
+            pvosd.arg("--web-origin").arg(format!("https://{d}")).env("PVOS_PROXY_DOMAIN", d);
         }
         children.push(spawn(&mut pvosd, &logs.join("pvosd.log"))?);
 
@@ -307,7 +330,16 @@ impl Instance {
             }
             None => None,
         };
-        self.owner()?.admin_install_app(&id, &hex::encode(key.pubkey()), manifest.to_string(), ui, false)?;
+        let private = match &app.private {
+            Some(dir) => {
+                copy_dir(dir, &folder.join("private"))?;
+                let mut files = Vec::new();
+                read_ui(dir, "", &mut files)?;
+                Some(files)
+            }
+            None => None,
+        };
+        self.owner()?.admin_install_app_with(&id, &hex::encode(key.pubkey()), manifest.to_string(), ui, private, false)?;
         Ok(())
     }
 

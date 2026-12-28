@@ -120,6 +120,15 @@ fn a_second_member_signs_in_as_themselves() {
 }
 
 #[test]
+fn it_can_be_started_at_a_domain() {
+    let pvos = Instance::start_at_domain("alice", "box.example.com").unwrap();
+    let log = pvos.log("pvosd");
+    assert!(log.contains("https://box.example.com"), "the desktop's origin is allowed: {log}");
+    assert!(log.contains("<app>.box.example.com"), "private clients have an origin: {log}");
+    pvos.desktop().unwrap();
+}
+
+#[test]
 fn nothing_is_left_running_after_a_drop() {
     let mount = {
         let pvos = Instance::start().unwrap();

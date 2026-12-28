@@ -27,7 +27,7 @@ pub use behavior::{
 pub use capability::{CapKind, Capability, ProviderId, Rights, Scope, ServiceSel};
 pub use companion::{
     verify_code, AgentRequest, AgentResponse, ApprovalContext, ConfirmFields, GenesisFields, LoginFields,
-    DataKeyFields, JobGrantFields, PairingInfo, RelayPayload, SessionCertFields, AGENT_API_VERSION, RELAY_DOMAIN,
+    ArchiveGrantFields, DataKeyFields, JobGrantFields, PairingInfo, RelayPayload, SessionCertFields, AGENT_API_VERSION, RELAY_DOMAIN,
 };
 pub use control::{
     auth_digest, AdminAppInfo, AdminGrantInfo, ApiMethodInfo, ApiTokenInfo, AppDevice, CapChange, Caller, ClientMsg,

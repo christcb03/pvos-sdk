@@ -41,7 +41,7 @@ pub fn verify_code(digest: &[u8; 32]) -> String {
 pub struct RelayPayload {
     /// `"sign_in"`, `"user_action"`, (D193) `"session_cert"`,
     /// `"personal_genesis"`, `"confirm"`, (D336) `"job_cert"`,
-    /// `"job_revoke"`, or (D391) `"data_key"`.
+    /// `"job_revoke"`, (D391) `"data_key"`, or (D400) `"archive_grant"`.
     pub kind: String,
     /// The paired server's pubkey (hex) — selects the pairing to verify with.
     pub server_pubkey: String,
@@ -69,6 +69,24 @@ pub struct RelayPayload {
     /// page — no SSH tunnel to the box.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub data_key: Option<DataKeyFields>,
+    /// D400: the box `rw` on `/private/<app>/` in the member's personal
+    /// forest — the companion writes the prompt.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub archive: Option<ArchiveGrantFields>,
+}
+
+/// D400: the box `rw` on one folder of the member's personal forest, so a
+/// private app's archive can be stored there. Mirror of PVFS's.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ArchiveGrantFields {
+    pub member: String,
+    pub rp_id: String,
+    pub forest_id: String,
+    pub root_node_id: String,
+    pub binding_sig: String,
+    pub app: String,
+    pub node_id: String,
+    pub host_pubkey: String,
 }
 
 /// D391: the member's data-key record's one wrap, for their companion to open

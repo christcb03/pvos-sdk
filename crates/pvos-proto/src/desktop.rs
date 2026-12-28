@@ -202,6 +202,10 @@ pub enum DesktopToServer {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         app_key: Option<String>,
     },
+    /// D397: the page asks whether this socket still reaches pvosd. Answered
+    /// with `Keepalive`. Browsers do not show websocket pings to the page, so
+    /// this is how a signed-in desktop notices a half-open socket.
+    Keepalive,
 }
 
 /// What came back from the companion's `/relay` (M3.1).
@@ -1165,6 +1169,8 @@ pub enum ServerToDesktop {
         #[serde(default)]
         payload: Value,
     },
+    /// D397: the answer to the page's `Keepalive`.
+    Keepalive,
 }
 
 /// D193: a personal forest's genesis as the page built and signed it — the

@@ -311,7 +311,7 @@ fn m2_capability_messages_roundtrip() {
     roundtrip(&ClientMsg::AppDeviceList { req_id: 1 });
     roundtrip(&ServerMsg::AppDevices {
         req_id: 1,
-        devices: vec![pvos_proto::AppDevice { id: "dev-1".into(), person: "alice".into() }],
+        devices: vec![pvos_proto::AppDevice { id: "dev-1".into(), person: "alice".into(), name: "Phone".into() }],
     });
     roundtrip(&ClientMsg::ValidateDelegation {
         req_id: 2,

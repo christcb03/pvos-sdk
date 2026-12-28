@@ -851,12 +851,15 @@ pub struct DeviceGrantInfo {
 }
 
 /// PVOS D392: one of an app's live device grants, as the app may know it:
-/// the grant's ID (a call's `Caller::device`) and the member it is for. No
-/// name, key or operations.
+/// the grant's ID (a call's `Caller::device`), the member it is for and
+/// (D413) the name the person gave it. No key or operations.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppDevice {
     pub id: String,
     pub person: String,
+    /// Empty from a pvosd older than D413.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub name: String,
 }
 
 /// PVOS D374: who is behind a call an app receives, when PVOS knows. Today
